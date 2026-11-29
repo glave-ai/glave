@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use glave_config::policy::{Choices, Constraints, ModelEntry, Source, check_model};
 use glave_event::{Catalog, CatalogModel, CatalogProvider, ProviderConnected, ProviderKind};
-use glave_gateway::{Gateway, PriceList, Router, Target};
+use glave_gateway::{Gateway, PriceList, Router, Target, undated};
 use glave_ports::settings::{Judge, PriceEntry};
 use glave_session::Models;
 use glave_session::protocol::ModelInfo;
@@ -24,7 +24,7 @@ use crate::gateway::{Allowed, gateway, offered, routing_if_router};
 use crate::model::Model;
 use crate::setup::Setup;
 
-use super::describe::{self, cards_for, identity, service_name};
+use super::describe::{self, cards_for, service_name};
 use super::services;
 use gathered::Gathered;
 
@@ -249,14 +249,16 @@ impl Lineup {
     }
 
     /// The endpoint of `model` at the first of the server's own accounts at the makers whose
-    /// catalog lists it, by its very id, else by the id it shares across services
-    /// ([`identity`]), as Anthropic lists `claude-haiku-5-5` dated: at the id listed.
+    /// catalog lists it, by its very id, else with a snapshot's date after it ([`undated`]), as
+    /// Anthropic lists `claude-haiku-5-5-20261007`: at the id listed. Nothing looser, so a model
+    /// on this computer that shares a name with a maker's (Ollama's `deepseek-r1`, DeepInfra's
+    /// `deepseek-ai/DeepSeek-R1`) stays where it is.
     fn maker_serving(&self, model: &str, catalogs: &[Catalog]) -> Option<Endpoint> {
-        let same = identity(model);
-        let found = |alike: bool| {
+        let found = |dated: bool| {
             self.makers.iter().find_map(|account| {
                 let listed = super::offered_by(account, catalogs).into_iter();
-                let mut ids = listed.filter(|id| *id == model || (alike && identity(id) == same));
+                let mut ids =
+                    listed.filter(|id| *id == model || (dated && undated(id) == Some(model)));
                 Some((account, ids.next()?.to_owned()))
             })
         };

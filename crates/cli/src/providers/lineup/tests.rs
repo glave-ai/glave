@@ -346,3 +346,33 @@ fn a_model_none_of_the_makers_serves_stays_at_the_model_server_on_this_computer(
     let asked = Some(("claude-haiku-5-55".to_owned(), "ollama".to_owned()));
     assert_eq!(default_of(&typo, &catalogs), asked);
 }
+
+#[test]
+fn a_model_on_this_computer_that_shares_a_maker_s_name_but_its_case_and_prefix_stays_there() {
+    let mut r1 = choosing("deepseek-r1");
+    r1.makers = services::makers(&|name| (name == "GLAVE_DEEPINFRA_KEY").then(any_secret));
+    let deepinfra = [catalog(
+        ProviderKind::Compatible,
+        Some(DEEPINFRA),
+        &["deepseek-ai/DeepSeek-R1"],
+        false,
+    )];
+    let ollama = Some(("deepseek-r1".to_owned(), "ollama".to_owned()));
+    assert_eq!(
+        default_of(&r1, &deepinfra),
+        ollama,
+        "Ollama's, never billed to DeepInfra"
+    );
+}
+
+#[test]
+fn a_dashed_date_a_maker_lists_serves_the_model_the_settings_name_without_it() {
+    let dashed = [catalog(
+        ProviderKind::Openai,
+        None,
+        &["gpt-6-luna-2026-11-01"],
+        false,
+    )];
+    let luna = Some(("gpt-6-luna-2026-11-01".to_owned(), "openai".to_owned()));
+    assert_eq!(default_of(&choosing("gpt-6-luna"), &dashed), luna);
+}

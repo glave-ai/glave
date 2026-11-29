@@ -143,8 +143,10 @@ impl PriceList {
     }
 }
 
-/// `model` without a snapshot date at its end, if it has one: `-YYYYMMDD` or `-YYYY-MM-DD`.
-fn undated(model: &str) -> Option<&str> {
+/// `model` without a snapshot date at its end, if it has one: `-YYYYMMDD` (Anthropic's
+/// `claude-haiku-4-5-20251001`) or `-YYYY-MM-DD` (OpenAI's `gpt-5.2-2025-12-11`), a model the
+/// maker also names by the id without it.
+pub fn undated(model: &str) -> Option<&str> {
     let digits = |text: &str, count: usize| {
         text.len() == count && text.bytes().all(|byte| byte.is_ascii_digit())
     };
