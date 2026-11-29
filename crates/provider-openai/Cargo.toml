@@ -1,6 +1,6 @@
 [package]
 name = "glave-provider-openai"
-description = "glave's model provider for OpenAI-compatible chat completion APIs: OpenAI, OpenRouter, Ollama, llama.cpp, vLLM, LM Studio"
+description = "glave's model provider for OpenAI-compatible chat completion APIs: OpenAI, OpenRouter, the Gemini API, Ollama, llama.cpp, vLLM, LM Studio"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -350,7 +350,7 @@ fn ask(model: &str) -> ModelRequest {
     }
 }
 
-fn asking(messages: Vec<Message>, files: Vec<InlineFile>) -> ModelRequest {
+pub(crate) fn asking(messages: Vec<Message>, files: Vec<InlineFile>) -> ModelRequest {
     ModelRequest {
         model: "gpt".into(),
         system: String::new(),
@@ -534,7 +534,7 @@ fn reasoning_from_another_provider_or_model_is_not_sent() {
     }
 }
 
-fn user(text: &str) -> Message {
+pub(crate) fn user(text: &str) -> Message {
     Message::User {
         parts: vec![Part::Text { text: text.into() }],
     }
@@ -552,7 +552,7 @@ fn unreasoned(call_id: &str) -> Message {
     }
 }
 
-fn result_of(call_id: &str) -> Message {
+pub(crate) fn result_of(call_id: &str) -> Message {
     Message::Tool {
         call_id: CallId::new(call_id).unwrap(),
         is_error: false,

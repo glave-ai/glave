@@ -42,6 +42,7 @@ mod reading;
 mod repeating;
 mod retry;
 mod service;
+mod signatures;
 mod skills;
 mod sources;
 mod steer;

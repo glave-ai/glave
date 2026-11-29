@@ -9,6 +9,7 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::reasoning::{CONTENT, Kept, REASONING};
+use crate::signatures;
 use crate::wire::{Chunk, WireUsage};
 
 /// The longest provider name a chunk may give, in bytes.
@@ -19,6 +20,8 @@ struct PartialCall {
     id: Option<String>,
     name: String,
     arguments: String,
+    /// What came with the call to be sent back on it, exactly as it came.
+    extra: Option<Box<RawValue>>,
 }
 
 /// Accumulates one streamed response.
@@ -112,6 +115,9 @@ impl Assembler {
                 if let Some(id) = call.id.filter(|id| !id.is_empty()) {
                     partial.id = Some(id);
                 }
+                if let Some(extra) = call.extra_content {
+                    partial.extra = Some(extra);
+                }
                 if let Some(function) = call.function {
                     partial
                         .name
@@ -167,15 +173,18 @@ impl Assembler {
     /// Finishes the response. A stream that ended without a finish reason is `interrupted`,
     /// and its usage is marked estimated.
     pub(crate) fn finish(self) -> Result<Completion, ProviderError> {
-        let tool_calls: Vec<RequestedCall> = self
+        let (tool_calls, extras): (Vec<RequestedCall>, Vec<Option<Box<RawValue>>>) = self
             .calls
             .into_values()
-            .map(|call| RequestedCall {
-                provider_call_id: call.id,
-                tool: call.name,
-                arguments: parse_arguments(call.arguments),
+            .map(|call| {
+                let requested = RequestedCall {
+                    provider_call_id: call.id,
+                    tool: call.name,
+                    arguments: parse_arguments(call.arguments),
+                };
+                (requested, call.extra)
             })
-            .collect();
+            .unzip();
         let stop = stop_reason(self.finish.as_deref(), !tool_calls.is_empty());
         if stop == StopReason::Error && self.parts.is_empty() && tool_calls.is_empty() {
             return Err(ProviderError::NoOutput(format!(
@@ -189,6 +198,7 @@ impl Assembler {
         if let Some(kept) = self.reasoning.into_opaque(&self.provider, &self.requested) {
             keep_with(&mut parts, kept);
         }
+        parts.extend(signatures::kept(&extras, &self.provider, &self.requested));
         Ok(Completion {
             model: ModelRef {
                 provider: self.provider,
