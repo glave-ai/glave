@@ -367,11 +367,8 @@ pub(crate) fn chat_request<'a>(request: &'a ModelRequest, provider: &str) -> Cha
         } else {
             hand(&mut messages, &mut handed);
         }
-        let reasoning = index >= reasoning_from;
-        push(
-            &mut messages,
-            wire_message(request, (provider, reasoning), message),
-        );
+        let sent = wire_message(request, (provider, index >= reasoning_from), message);
+        push(&mut messages, sent);
     }
     hand(&mut messages, &mut handed);
     ChatRequest {
