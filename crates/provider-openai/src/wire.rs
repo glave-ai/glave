@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use crate::maker;
 use crate::reasoning::{SentBack, sent_back, sent_from};
+use crate::{maker, signatures};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct ChatRequest<'a> {
@@ -303,6 +303,9 @@ struct WireToolCall<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
     function: WireFunctionCall<'a>,
+    /// What came with the call, sent back on it exactly as it came (`signatures.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extra_content: Option<&'a RawValue>,
 }
 
 #[derive(Debug, Serialize)]
@@ -364,8 +367,11 @@ pub(crate) fn chat_request<'a>(request: &'a ModelRequest, provider: &str) -> Cha
         } else {
             hand(&mut messages, &mut handed);
         }
-        let reasoning = (index >= reasoning_from).then_some(provider);
-        push(&mut messages, wire_message(request, reasoning, message));
+        let reasoning = index >= reasoning_from;
+        push(
+            &mut messages,
+            wire_message(request, (provider, reasoning), message),
+        );
     }
     hand(&mut messages, &mut handed);
     ChatRequest {
@@ -431,11 +437,11 @@ fn hand(messages: &mut Vec<WireMessage<'_>>, handed: &mut Vec<ContentPart>) {
     }
 }
 
-/// One message on the wire; an assistant's carries its reasoning back to `reasoning`, the
-/// provider, when there is one.
+/// One message on the wire to `provider`. An assistant's carries back what came with each of
+/// its calls, and its reasoning when `reasoning` says it goes back.
 fn wire_message<'a>(
     request: &ModelRequest,
-    reasoning: Option<&str>,
+    (provider, reasoning): (&str, bool),
     message: &'a Message,
 ) -> WireMessage<'a> {
     match message {
@@ -444,9 +450,12 @@ fn wire_message<'a>(
         },
         Message::Assistant { parts, tool_calls } => {
             let text = text_of(parts);
-            let reasoning = reasoning.map_or_else(SentBack::default, |provider| {
+            let extras = signatures::sent_back(parts, provider, &request.model);
+            let reasoning = if reasoning {
                 sent_back(parts, provider, &request.model)
-            });
+            } else {
+                SentBack::default()
+            };
             WireMessage::Assistant {
                 reasoning_content: reasoning.reasoning_content,
                 reasoning: reasoning.reasoning,
@@ -454,13 +463,15 @@ fn wire_message<'a>(
                 content: (!text.is_empty()).then_some(text),
                 tool_calls: tool_calls
                     .iter()
-                    .map(|call| WireToolCall {
+                    .enumerate()
+                    .map(|(at, call)| WireToolCall {
                         id: call.call_id.as_str(),
                         kind: "function",
                         function: WireFunctionCall {
                             name: &call.tool,
                             arguments: arguments_text(&call.arguments),
                         },
+                        extra_content: extras.get(at).copied().flatten(),
                     })
                     .collect(),
             }
@@ -551,6 +562,10 @@ pub(crate) struct ToolCallDelta {
     pub id: Option<String>,
     #[serde(default)]
     pub function: Option<FunctionDelta>,
+    /// What the server wants back on the call, kept as it came: the Gemini API's thought
+    /// signature, as `{"google": {"thought_signature": "<signature>"}}`.
+    #[serde(default)]
+    pub extra_content: Option<Box<RawValue>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -592,4 +607,4 @@ pub(crate) struct CompletionDetails {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

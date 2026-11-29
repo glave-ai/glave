@@ -159,7 +159,7 @@ fn kept_back<'a>(parts: &'a [Part], provider: &str, model: &str) -> SentBack<'a>
         Part::Reasoning {
             opaque: Some(opaque),
             ..
-        } => Some(opaque),
+        } if matches!(opaque.kind.as_str(), DETAILS | CONTENT | REASONING) => Some(opaque),
         _ => None,
     });
     let Some(origin) = origin.filter(|o| o.provider == provider && o.model == model) else {

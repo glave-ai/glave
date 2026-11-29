@@ -221,8 +221,20 @@ pub(crate) fn scripted<L: EventLog, A: Approver>(
     settings: Settings,
 ) -> (Harness<ScriptedModel, L, InMemoryBlobs, A>, Seen) {
     let requests = script.seen();
+    let harness = serving(workspace, script, (approver, log), seed, settings);
+    (harness, requests)
+}
+
+/// A harness on `workspace` whose model calls go to `provider`.
+pub(crate) fn serving<P: ModelProvider, L: EventLog, A: Approver>(
+    workspace: Workspace,
+    provider: P,
+    (approver, log): (A, L),
+    seed: u64,
+    settings: Settings,
+) -> Harness<P, L, InMemoryBlobs, A> {
     let parts = Parts {
-        provider: script,
+        provider,
         log,
         blobs: InMemoryBlobs::new(),
         approver,
@@ -230,7 +242,7 @@ pub(crate) fn scripted<L: EventLog, A: Approver>(
         entropy: Box::new(CountingEntropy::starting_at(seed)),
         workspace,
     };
-    (Harness::new(parts, settings), requests)
+    Harness::new(parts, settings)
 }
 
 /// `dir` on this machine as the tools' workspace, as the CLI opens the folder it starts in.

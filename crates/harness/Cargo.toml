@@ -42,6 +42,9 @@ uuid.workspace = true
 # Tests run the tools on this machine as a computer, as the CLI does.
 glave-computer.workspace = true
 glave-ports = { workspace = true, features = ["conformance"] }
+# A conversation with Gemini's shape through the OpenAI-compatible provider, resumed from the
+# log (tests/signatures.rs).
+glave-provider-openai = { workspace = true, features = ["fake-server"] }
 proptest.workspace = true
 
 [lints]
