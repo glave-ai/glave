@@ -39,7 +39,12 @@ describe('turns', () => {
         '2026-10-11T10:05:00.000Z',
       ),
       ASK(10, 'Thanks'),
-      at(11, 'message.added', { role: 'assistant', parts: [] }, '2026-10-11T10:05:12.000Z'),
+      at(
+        11,
+        'message.added',
+        { role: 'assistant', parts: [{ type: 'text', text: 'Glad to.' }] },
+        '2026-10-11T10:05:12.000Z',
+      ),
     ]);
     expect(turns.map((turn) => turn.items.map((item) => item.kind))).toEqual([
       ['message', 'call', 'message'],

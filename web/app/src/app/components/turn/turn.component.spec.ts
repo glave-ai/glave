@@ -5,7 +5,8 @@ import { expectAccessible } from '@glave/glaze/testing';
 
 import { NO_THOUGHT, type MessageItem } from '../../lib/conversation';
 import { NO_MADE } from '../../lib/made';
-import type { TurnResults } from '../../lib/results';
+import { type TurnResults, turnResults } from '../../lib/results';
+import { threadTurns } from '../../lib/turns';
 import { ChangedFilesService } from '../../services/changed-files.service';
 import { CommandsService } from '../../services/commands.service';
 import { PlanService } from '../../services/plan.service';
@@ -15,7 +16,7 @@ import { ThreadPanelService } from '../../services/thread-panel.service';
 import { READER_ZONE } from '../../services/zone.service';
 import { ThreadService } from '../../services/thread.service';
 import { FakeSession, provideFakeSession } from '../../testing/fake-session';
-import { schedule, thread } from '../../testing/fixtures';
+import { keptSteps, schedule, thread } from '../../testing/fixtures';
 import { TurnComponent } from './turn.component';
 
 /** What a thread view provides, which a turn's cards reach. */
@@ -333,6 +334,22 @@ describe('TurnComponent', () => {
       each.getAttribute('aria-label'),
     );
     expect(names).toEqual(['You', 'Update', 'Reply']);
+  });
+
+  it('takes no step that only called tools for its reply, nor draws one as a message', async () => {
+    // Stopped after its last call: every model message it recorded held only what the model
+    // keeps to be sent back.
+    const [turn] = threadTurns(keptSteps(null));
+    if (turn === undefined) {
+      throw new Error('the events make one turn');
+    }
+    const root = await render(turnResults(turn, null, null, false, 'en-US'));
+    const names = Array.from(root.querySelectorAll('[data-testid="thread-message"]')).map((each) =>
+      each.getAttribute('aria-label'),
+    );
+    expect(names).toEqual(['You']);
+    expect(blocks(root)).toContain('thread-run');
+    await expectAccessible(root);
   });
 
   it('shows the pages the reply drew on from the web under it', async () => {
