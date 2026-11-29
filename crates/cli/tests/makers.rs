@@ -10,6 +10,7 @@ use glave_provider_openai::fake::{self as chat, FakeServer};
 use serde_json::{Value, json};
 
 use crate::connected::Api;
+use crate::credits::at_the_terminal;
 use crate::http::serve_http_at;
 use crate::support::*;
 
@@ -72,11 +73,7 @@ fn two_makers_serve_at_once_and_where_credits_are_kept_only_priced_models_are_of
     assert_eq!(services, [&json!(["Anthropic"]), &json!(["OpenAI"])]);
 
     // Each is charged at the list's price, and each maker's key goes to it alone.
-    let dummy = FakeServer::start(Vec::new()).unwrap();
-    let run = |words: &[&str]| {
-        let output = glave(&place, &dummy, words, "");
-        (output.status.success(), text(&output))
-    };
+    let run = at_the_terminal(&place);
     let (added, said) = run(&["credits", "add", "1", "--reference", "order-1"]);
     assert!(added, "{said}");
     let (sent, said) = run(&["--model", "claude-sonnet-5-5", "hello"]);
