@@ -1,6 +1,6 @@
 use glave_event::{At, Nanos, Secret, TokenPrice};
-use glave_ports::Purpose;
 use glave_ports::testing::{any_secret, fake_secret};
+use glave_ports::{ModelProvider as _, Purpose};
 
 use super::*;
 

@@ -188,8 +188,8 @@ mod tests {
         };
         let handle: Arc<dyn glave_gateway::Model> = Arc::new(ScriptedModel::new(Vec::new()));
         let none: Arc<[CatalogProvider]> = Arc::from([]);
-        let routed = at_openrouter(&handle, Some(&catalog), &none);
-        let routes = routes(Vec::new(), routed, &Constraints::default());
+        let tiers = at_openrouter(&handle, Some(&catalog), &none);
+        let routes = routes(Vec::new(), tiers, &Constraints::default());
         assert_eq!(
             names(&routes),
             [
