@@ -149,3 +149,20 @@ fn a_person_s_account_at_the_same_maker_never_takes_the_place_of_the_server_s_ow
         "the server's own account serves the model"
     );
 }
+
+#[test]
+fn a_maker_that_can_t_be_reached_as_the_server_starts_keeps_none_of_the_others_from_it() {
+    let place = place("makers-unreachable");
+    let gpt = FakeServer::start(vec![openai_models()]).unwrap();
+    let (anthropic_key, openai_key) = (any_secret(), any_secret());
+    let env = [
+        ("GLAVE_ANTHROPIC_KEY", anthropic_key.as_str()),
+        // Nothing listens on the discard port: refused at once.
+        ("GLAVE_ANTHROPIC_URL", "http://127.0.0.1:9"),
+        ("GLAVE_OPENAI_KEY", openai_key.as_str()),
+        ("GLAVE_OPENAI_URL", gpt.url()),
+    ];
+    let (_served, url, _) = serve_http_at(&place, "http://127.0.0.1:9/v1", &[], &env);
+    let api = Api::new(&place, &url);
+    assert_eq!(offered(&api), ["gpt-6.1-sol", "gpt-unpriced-9"]);
+}

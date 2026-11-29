@@ -234,6 +234,7 @@ pub(crate) fn terminal_with(
     std::fs::create_dir_all(&place.home).unwrap();
     let child = Command::new("python3")
         .args(python)
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_BASE_URL", server.url())
         .env("GLAVE_HOME", &place.home)

@@ -27,7 +27,7 @@ fn lineup(url: &str, provider: &str, model: &str) -> Lineup {
         credits: false,
         prices: Vec::new(),
         makers: Vec::new(),
-        chosen: None,
+        makers_first: false,
         idle: None,
     }
 }
@@ -262,14 +262,33 @@ fn the_judge_and_the_models_the_settings_name_are_reached_at_the_account_that_se
     assert_eq!(named, Some("Sol"), "named as the settings name it");
 }
 
+/// A lineup whose settings choose `model` in `GLAVE_MODEL` and name no server, so its endpoint
+/// is `GLAVE_BASE_URL`'s default, Ollama on this computer, beside the server's own accounts at
+/// Anthropic and OpenAI.
+fn choosing(model: &str) -> Lineup {
+    let mut lineup = makers(&["GLAVE_ANTHROPIC_KEY", "GLAVE_OPENAI_KEY"]);
+    lineup.configured = lineup_endpoint("http://localhost:11434/v1", "ollama", model);
+    lineup.makers_first = true;
+    lineup.main_from = Some(Source::Env("GLAVE_MODEL"));
+    lineup
+}
+
+/// The endpoint of `model` at `url`, named `provider`, as [`lineup`] makes one.
+fn lineup_endpoint(url: &str, provider: &str, model: &str) -> Option<Endpoint> {
+    lineup(url, provider, model).configured
+}
+
+/// The default `lineup` builds with `catalogs`: its model and service.
+fn default_of(lineup: &Lineup, catalogs: &[Catalog]) -> Option<(String, String)> {
+    lineup.build(&[], catalogs).unwrap().models.default
+}
+
 #[test]
 fn the_model_the_settings_choose_is_the_default_at_the_server_s_account_that_serves_it() {
-    let mut both = makers(&["GLAVE_ANTHROPIC_KEY", "GLAVE_OPENAI_KEY"]);
-    both.chosen = Some("gpt-6-luna".into());
-    both.main_from = Some(Source::Env("GLAVE_MODEL"));
-    both.idle = Some(Duration::from_secs(7));
+    let mut luna = choosing("gpt-6-luna");
+    luna.idle = Some(Duration::from_secs(7));
     let catalogs = makers_catalogs();
-    let built = both.build(&[], &catalogs).unwrap();
+    let built = luna.build(&[], &catalogs).unwrap();
     let default = Some(("gpt-6-luna".to_owned(), "openai".to_owned()));
     assert_eq!(built.models.default, default);
     assert_eq!(
@@ -283,9 +302,47 @@ fn the_model_the_settings_choose_is_the_default_at_the_server_s_account_that_ser
         7,
         "GLAVE_IDLE_TIMEOUT"
     );
-    // One none of them serves leaves the first offered the default.
-    both.chosen = Some("gemma4:12b".into());
-    let built = both.build(&[], &catalogs).unwrap();
-    let first = Some(("claude-sonnet-5-5".to_owned(), "anthropic".to_owned()));
-    assert_eq!(built.models.default, first);
+}
+
+#[test]
+fn a_dated_id_a_maker_lists_serves_the_model_the_settings_name_without_its_date() {
+    let dated = [catalog(
+        ProviderKind::Anthropic,
+        None,
+        &["claude-opus-5-5-20261101", "claude-haiku-5-5-20261007"],
+        false,
+    )];
+    let mut haiku = choosing("claude-haiku-5-5");
+    haiku.credits = true;
+    let default = Some((
+        "claude-haiku-5-5-20261007".to_owned(),
+        "anthropic".to_owned(),
+    ));
+    assert_eq!(
+        default_of(&haiku, &dated),
+        default,
+        "Haiku, never the newest"
+    );
+}
+
+#[test]
+fn a_model_none_of_the_makers_serves_stays_at_the_model_server_on_this_computer() {
+    let catalogs = makers_catalogs();
+    let laptop = choosing("gemma4:12b");
+    let ollama = Some(("gemma4:12b".to_owned(), "ollama".to_owned()));
+    assert_eq!(
+        default_of(&laptop, &catalogs),
+        ollama,
+        "as with no maker's key"
+    );
+    let offered = offered(&laptop, &catalogs);
+    assert!(
+        offered.contains(&"gpt-6-luna".to_owned()),
+        "the makers' models beside it: {offered:?}"
+    );
+    // A misspelt model on a server going direct is asked for there too, never replaced by
+    // another that costs money.
+    let typo = choosing("claude-haiku-5-55");
+    let asked = Some(("claude-haiku-5-55".to_owned(), "ollama".to_owned()));
+    assert_eq!(default_of(&typo, &catalogs), asked);
 }

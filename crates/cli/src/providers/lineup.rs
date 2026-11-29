@@ -1,6 +1,7 @@
 //! Which models glave runs: the model the flags, the environment or `config.toml` choose, at
 //! the server they name, first and the default, as before, or where they name none, at the
-//! server's own account at a maker that serves it; then the models of the server's own accounts
+//! server's own account at a maker that serves it, else at the model server on this computer,
+//! as before; then the models of the server's own accounts
 //! and of those the person connected (`gathered.rs`), the first offered the default when nothing
 //! chooses one. Where the server keeps credits, a model no one can price is not offered. Built
 //! again whenever the accounts change.
@@ -23,19 +24,19 @@ use crate::gateway::{Allowed, gateway, offered, routing_if_router};
 use crate::model::Model;
 use crate::setup::Setup;
 
-use super::describe::{self, cards_for, service_name};
+use super::describe::{self, cards_for, identity, service_name};
 use super::services;
 use gathered::Gathered;
 
 /// What the models are built from, kept to build them again.
 #[derive(Clone)]
 pub(crate) struct Lineup {
-    /// The endpoint the settings choose, when they choose a model at a server they name
-    /// (`GLAVE_BASE_URL`, its default, or `[provider]`).
+    /// The endpoint the settings choose, when they choose a model: at the server they name
+    /// (`GLAVE_BASE_URL`, or `[provider]`), else at `GLAVE_BASE_URL`'s default.
     pub(crate) configured: Option<Endpoint>,
-    /// The model the settings choose where they name no server, beside the server's own
-    /// accounts at the makers: the first of those that serves it serves it.
-    chosen: Option<String>,
+    /// Whether the settings name no server, beside the server's own accounts at the makers
+    /// ([`among_makers`]): then the model they choose is first sought among those.
+    makers_first: bool,
     judge: Judge,
     judge_from: Source,
     main_from: Option<Source>,
@@ -65,10 +66,9 @@ impl Lineup {
     /// The lineup of `setup`'s choices, with `configured` the endpoint they choose, if any.
     pub(crate) fn new(setup: &Setup, configured: Option<Endpoint>) -> Self {
         let choices = &setup.choices;
-        let chosen = choices.model.as_ref().filter(|_| configured.is_none());
         Self {
-            chosen: chosen.map(|model| model.value.clone()),
             configured,
+            makers_first: among_makers(choices),
             judge: choices.judge.value.clone(),
             judge_from: choices.judge.from.clone(),
             main_from: choices.model.as_ref().map(|model| model.from.clone()),
@@ -182,15 +182,14 @@ impl Lineup {
         } = self.gathered(accounts, catalogs, &prices)?;
         // Stable: each service's models keep their order.
         targets.sort_by_key(|(rank, _)| *rank);
-        let Some(endpoint) = self.default_at(catalogs, first) else {
+        let Some((endpoint, at_settings)) = self.default_at(catalogs, first) else {
             return Ok(Built::default());
         };
         let allowed = self.allowed(&prices);
-        // Where the settings name no server, the judge's model and each of `[[models]]` are an
+        // Where the default is an account's, the judge's model and each of `[[models]]` are an
         // account's that serves them, and only otherwise the default's service's.
-        let theirs = |model: &str| {
-            self.configured.is_none() && targets.iter().any(|(_, target)| target.model == model)
-        };
+        let theirs =
+            |model: &str| !at_settings && targets.iter().any(|(_, target)| target.model == model);
         let judge = self.judge.model(&endpoint.model).filter(|m| !theirs(m));
         let entries: Vec<ModelEntry> = (self.entries.iter())
             .filter(|entry| !theirs(entry.id.trim()))
@@ -219,28 +218,50 @@ impl Lineup {
         })
     }
 
-    /// Where the default model is: at the server the settings name, else at the first of the
-    /// server's own accounts at the makers whose catalog lists the model they choose, else
-    /// `first`, the first account's that offers a model.
-    fn default_at(&self, catalogs: &[Catalog], first: Option<Endpoint>) -> Option<Endpoint> {
-        if let Some(configured) = &self.configured {
-            return Some(configured.clone());
-        }
-        let Some(model) = self.chosen.as_deref() else {
-            return first;
+    /// Where the default model is, and whether that is where the settings choose it: where they
+    /// name no server, at the server's own account at a maker that serves the model they
+    /// choose; else at the server they name, or `GLAVE_BASE_URL`'s default, as with no maker,
+    /// so a model none of them serves is never replaced by another; with none chosen, `first`,
+    /// the first account's that offers a model.
+    fn default_at(
+        &self,
+        catalogs: &[Catalog],
+        first: Option<Endpoint>,
+    ) -> Option<(Endpoint, bool)> {
+        let Some(configured) = &self.configured else {
+            return first.map(|endpoint| (endpoint, false));
         };
-        let serves =
-            |account: &&ProviderConnected| super::offered_by(account, catalogs).contains(&model);
-        let at = (self.makers.iter().find(serves)).and_then(|a| self.maker_endpoint(a, model));
+        if !self.makers_first {
+            return Some((configured.clone(), true));
+        }
+        if let Some(at) = self.maker_serving(&configured.model, catalogs) {
+            return Some((at, false));
+        }
         let listed = (self.makers.iter()).all(|a| super::catalog_of(a, catalogs).is_some());
-        if at.is_none() && listed {
+        if listed {
             tracing::warn!(
-                model = %model,
+                model = %configured.model,
                 "none of the server's own accounts at the makers serves the model the settings \
-                 choose, so the first model offered is the default"
+                 choose: it is asked for at the model server on this computer"
             );
         }
-        at.or(first)
+        Some((configured.clone(), true))
+    }
+
+    /// The endpoint of `model` at the first of the server's own accounts at the makers whose
+    /// catalog lists it, by its very id, else by the id it shares across services
+    /// ([`identity`]), as Anthropic lists `claude-haiku-5-5` dated: at the id listed.
+    fn maker_serving(&self, model: &str, catalogs: &[Catalog]) -> Option<Endpoint> {
+        let same = identity(model);
+        let found = |alike: bool| {
+            self.makers.iter().find_map(|account| {
+                let listed = super::offered_by(account, catalogs).into_iter();
+                let mut ids = listed.filter(|id| *id == model || (alike && identity(id) == same));
+                Some((account, ids.next()?.to_owned()))
+            })
+        };
+        let (account, id) = found(false).or_else(|| found(true))?;
+        self.maker_endpoint(account, &id)
     }
 
     /// The endpoint of `model` at `account`, one of the server's own at a maker: its models
@@ -254,20 +275,20 @@ impl Lineup {
     }
 }
 
-/// Whether the model the settings choose is one of the server's own accounts' at the makers:
-/// where it holds one and the settings name no server of their own (`GLAVE_BASE_URL`,
-/// `[provider]`), whose default would be a model server on this computer.
+/// Whether the model the settings choose is sought first among the server's own accounts at the
+/// makers: where it holds one and the settings name no server of their own (`GLAVE_BASE_URL`,
+/// `[provider]`), whose default is a model server on this computer.
 pub(crate) fn among_makers(choices: &Choices) -> bool {
     choices.provider.is_none()
         && std::env::var_os("GLAVE_BASE_URL").is_none()
         && services::any_maker(&services::environment)
 }
 
-/// The endpoint model calls go to: the model chosen's, at the server the settings name; none
-/// where they choose none, or name no server and it is [`among_makers`].
+/// The endpoint model calls go to: the model chosen's, if any is, at the server the settings
+/// name, else at `GLAVE_BASE_URL`'s default; the lineup may find it at a maker's instead.
 pub(crate) fn endpoint(choices: &Choices) -> anyhow::Result<Option<Endpoint>> {
     let idle = crate::config::idle_timeout()?;
-    let Some(model) = choices.model.as_ref().filter(|_| !among_makers(choices)) else {
+    let Some(model) = &choices.model else {
         return Ok(None);
     };
     let mut endpoint =

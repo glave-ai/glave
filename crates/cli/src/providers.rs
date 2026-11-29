@@ -417,7 +417,7 @@ fn refused(account: &ProviderConnected, error: &ProviderError) -> ApiError {
 
 #[cfg(test)]
 mod tests {
-    use glave_ports::testing::any_secret;
+    use glave_ports::testing::{ManualClock, any_secret};
 
     use super::*;
 
@@ -472,7 +472,8 @@ mod tests {
         );
         // A person's account at Anthropic's address, as another server, is still Anthropic's.
         let mut theirs = services::makers(&every).remove(0);
-        let person = glave_event::PrincipalId::new(SystemClock.now(), [7; 10]).unwrap();
+        let at = ManualClock::at_second(1_800_000_000).now();
+        let person = glave_event::PrincipalId::new(at, [7; 10]).unwrap();
         theirs.by = Principal::person(person);
         theirs.kind = ProviderKind::Compatible;
         theirs.url = Some(format!("https://{}", model::ANTHROPIC_HOST));

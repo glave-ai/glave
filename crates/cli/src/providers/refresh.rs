@@ -23,44 +23,47 @@ use crate::model::Model;
 const DAY: Duration = Duration::from_hours(24);
 
 /// How long a server starting with accounts of its own at the makers that have no catalog yet
-/// waits for their first listing: a maker's list answers in a second or two, and one that is
-/// slow is given most of its own 20 seconds, the others after it the rest.
-const FIRST_LISTING: Duration = Duration::from_secs(30);
+/// waits for each one's first listing: a maker's list answers in a second or two, and one that
+/// doesn't within the 20 seconds any listing has (`check.rs`) is left for the next request.
+const FIRST_LISTING: Duration = Duration::from_secs(20);
 
 /// The catalogs `kept` keeps, with those of `lineup`'s own accounts at the makers that have none
 /// yet listed first and kept, as on a fresh store or with a key just set, so the server's first
-/// `model/list` offers their models. Listed within [`FIRST_LISTING`]; one that can't be is
-/// listed again when the server is next asked for its models, as any account is.
+/// `model/list` offers their models. All are listed at once, each within [`FIRST_LISTING`], so a
+/// slow or unreachable one holds up none of the others, and one that fails at once, as with no
+/// network, fails at once; those listed are kept, and one that wasn't is listed again when the
+/// server is next asked for its models, as any account is.
 pub(crate) async fn first_listed(lineup: &Lineup, kept: &Catalogs) -> anyhow::Result<Vec<Catalog>> {
     let catalogs = kept.latest().await?;
-    let makers = lineup.makers().iter();
-    let unlisted: Vec<&ProviderConnected> = makers
-        .filter(|account| catalog_of(account, &catalogs).is_none())
-        .collect();
-    if unlisted.is_empty() {
-        return Ok(catalogs);
-    }
     let now = At::from(SystemClock.now());
-    let listing = async {
-        let mut fresh = Vec::new();
-        for account in unlisted {
-            match listed(account, None, now).await {
-                Ok((catalog, _)) => fresh.push(catalog),
-                Err(error) => {
-                    let error = &error.message;
-                    tracing::warn!(%error, "could not list the models of a maker's account");
-                }
+    // Owned here: dropped, it stops whatever is still listing.
+    let mut listing = tokio::task::JoinSet::new();
+    let unlisted =
+        (lineup.makers().iter()).filter(|account| catalog_of(account, &catalogs).is_none());
+    for account in unlisted {
+        // Its own, as the task outlives this borrow of the lineup.
+        let account = account.clone();
+        listing.spawn(async move {
+            tokio::time::timeout(FIRST_LISTING, listed(&account, None, now)).await
+        });
+    }
+    let mut fresh = Vec::new();
+    while let Ok(Some(joined)) = tokio::time::timeout(FIRST_LISTING, listing.join_next()).await {
+        match joined {
+            Ok(Ok(Ok((catalog, _)))) => fresh.push(catalog),
+            Ok(Ok(Err(error))) => {
+                let error = &error.message;
+                tracing::warn!(%error, "could not list the models of a maker's account");
             }
+            Ok(Err(_)) => {
+                let waited = spoken(FIRST_LISTING);
+                tracing::warn!(
+                    "a maker did not list its models within {waited}: they follow later"
+                );
+            }
+            Err(error) => tracing::warn!(%error, "a maker's listing ended before it answered"),
         }
-        fresh
-    };
-    let Ok(fresh) = tokio::time::timeout(FIRST_LISTING, listing).await else {
-        let waited = spoken(FIRST_LISTING);
-        tracing::warn!(
-            "the makers' models were not listed within {waited}: they follow once they are"
-        );
-        return Ok(catalogs);
-    };
+    }
     if fresh.is_empty() {
         return Ok(catalogs);
     }
