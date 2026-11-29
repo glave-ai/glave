@@ -15,9 +15,9 @@
 //! to "make me" something, it makes a spreadsheet with `glave doc` and a PDF, files it made to
 //! open and download; with
 //! `--credits`,
-//! it is the server's own OpenRouter, as on Glave Cloud, and its own accounts at OpenAI and Google,
-//! as Glave Cloud going direct (but with `--floor`, which refuses every service that isn't a router),
-//! with no account to connect, and every organization pays for them from credits whoever runs
+//! it is the server's own OpenRouter, as on Glave Cloud, and its own accounts at OpenAI and
+//! Google, as Glave Cloud going direct (but with `--floor`, which refuses every service that
+//! isn't a router), with no account to connect, and every organization pays for them from credits whoever runs
 //! the glave adds (`specs/gateway.md`, "Credits"). Its organization starts with people in it, an Admin and a Member with names, who
 //! joined by invites, and an invite waiting (`seed.rs`), so its Admin has something to show at
 //! once; xtask prints a sign-up link its owner made, to try one's own personal space while
@@ -172,7 +172,6 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
     let home = folder.join("home");
     let mailbox = chosen.signup.then(mailbox::bind).transpose()?;
     let settings = settings(chosen, mailbox.as_ref().map(|(_, port)| *port));
-    let credits = chosen.credits;
     // Asked of cargo before the runtime starts: asking blocks.
     let glave = crate::web::debug_glave()?;
     let service = serde_json::json!({"mcpServers": {model::SERVICE: {
@@ -189,9 +188,6 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
         let _mailbox = mailbox
             .map(|(taking, _)| mailbox::start(taking))
             .transpose()?;
-        let router = format!("{}{}", model.url, model::OPENROUTER);
-        let openai = format!("{}{}", model.url, model::OPENAI);
-        let google = format!("{}{}", model.url, model::GOOGLE);
         let mut command = Program::new(&glave);
         command
             .args(["serve", "--http", "127.0.0.1:0"])
@@ -204,9 +200,6 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
                     .filter(|(name, _)| !name.to_string_lossy().starts_with("GLAVE_")),
             )
             .env("GLAVE_HOME", &home)
-            .env("GLAVE_OPENROUTER_URL", &router)
-            .env("GLAVE_OPENAI_URL", &openai)
-            .env("GLAVE_GOOGLE_URL", &google)
             // Web search on, through the stand-in's own search: no key of anyone's, no cost.
             .env("GLAVE_SEARCH_KEY", "try-org")
             .env(
@@ -216,25 +209,7 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
             .current_dir(root)
             .no_input();
         // After the variables are cleared above.
-        if credits {
-            // As Glave Cloud: its server's own OpenRouter, with no account of anyone's.
-            command
-                .env("GLAVE_BASE_URL", &router)
-                .env("GLAVE_PROVIDER", "openrouter")
-                .env("GLAVE_API_KEY", "stand-in")
-                .env("GLAVE_MODEL", model::PRICED_MODEL);
-            // And going direct: its own accounts at makers. A floor refuses every service
-            // that isn't a router, so a server with one has none.
-            if !chosen.floor {
-                command
-                    .env("GLAVE_OPENAI_KEY", "stand-in")
-                    .env("GLAVE_GOOGLE_KEY", "stand-in");
-            }
-        } else {
-            command
-                .env("GLAVE_BASE_URL", format!("{}/v1", model.url))
-                .env("GLAVE_MODEL", model::MODEL);
-        }
+        models_at(&mut command, &model.url, chosen);
         let mut child = processes
             .spawn(&mut command)
             .await
@@ -260,6 +235,37 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
         drop(model);
         ended
     })
+}
+
+/// Has the glave `command` starts reach its models at the stand-in at `url`, as `chosen` says:
+/// OpenRouter, OpenAI and Google there for an account connected with any key, and with
+/// `--credits`, the server's own OpenRouter and its own accounts at OpenAI and Google, as on
+/// Glave Cloud, else the stand-in's own model.
+fn models_at(command: &mut Program, url: &str, chosen: &Chosen) {
+    let router = format!("{url}{}", model::OPENROUTER);
+    command
+        .env("GLAVE_OPENROUTER_URL", &router)
+        .env("GLAVE_OPENAI_URL", format!("{url}{}", model::OPENAI))
+        .env("GLAVE_GOOGLE_URL", format!("{url}{}", model::GOOGLE));
+    if !chosen.credits {
+        command
+            .env("GLAVE_BASE_URL", format!("{url}/v1"))
+            .env("GLAVE_MODEL", model::MODEL);
+        return;
+    }
+    // As Glave Cloud: its server's own OpenRouter, with no account of anyone's.
+    command
+        .env("GLAVE_BASE_URL", &router)
+        .env("GLAVE_PROVIDER", "openrouter")
+        .env("GLAVE_API_KEY", "stand-in")
+        .env("GLAVE_MODEL", model::PRICED_MODEL);
+    // And going direct: its own accounts at makers. A floor refuses every service that isn't a
+    // router, so a server with one has none.
+    if !chosen.floor {
+        command
+            .env("GLAVE_OPENAI_KEY", "stand-in")
+            .env("GLAVE_GOOGLE_KEY", "stand-in");
+    }
 }
 
 /// Tells the person at the terminal what they are running, in `folder` with glave's folder at
