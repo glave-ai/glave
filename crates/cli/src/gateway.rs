@@ -367,7 +367,7 @@ pub(crate) mod tests {
             provider,
             claude: None,
             model: "big".into(),
-            at: "GLAVE_BASE_URL".into(),
+            at: Some("GLAVE_BASE_URL".into()),
             key_from: "GLAVE_API_KEY",
         }
     }

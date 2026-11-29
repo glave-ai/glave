@@ -15,7 +15,7 @@ fn lineup(url: &str, provider: &str, model: &str) -> Lineup {
             provider: config,
             claude: None,
             model: model.to_owned(),
-            at: String::new(),
+            at: None,
             key_from: "",
         }),
         judge: Judge::Main,
@@ -27,6 +27,8 @@ fn lineup(url: &str, provider: &str, model: &str) -> Lineup {
         credits: false,
         prices: Vec::new(),
         makers: Vec::new(),
+        chosen: None,
+        idle: None,
     }
 }
 
@@ -194,4 +196,96 @@ fn a_model_a_maker_and_the_server_s_openrouter_both_serve_is_tried_at_the_maker_
     let luna = gateway.routes().for_model(Purpose::Main, "gpt-6-luna");
     let names: Vec<&str> = luna.iter().map(|target| target.name.as_str()).collect();
     assert_eq!(names, ["openai/gpt-6-luna", "openrouter/openai/gpt-6-luna"]);
+}
+
+/// The makers' catalogs as they list them: Anthropic's two Claude models, OpenAI's two GPT.
+fn makers_catalogs() -> [Catalog; 2] {
+    [
+        catalog(
+            ProviderKind::Anthropic,
+            None,
+            &["claude-sonnet-5-5", "claude-haiku-5-5"],
+            false,
+        ),
+        catalog(
+            ProviderKind::Openai,
+            None,
+            &["gpt-6.1-sol", "gpt-6-luna"],
+            false,
+        ),
+    ]
+}
+
+/// The name of the target `purpose`'s call for `model` goes to first.
+fn first_for(built: &Built, purpose: Purpose, model: &str) -> String {
+    let gateway = built.gateway.as_ref().unwrap();
+    gateway.routes().for_model(purpose, model)[0].name.clone()
+}
+
+#[test]
+fn the_judge_and_the_models_the_settings_name_are_reached_at_the_account_that_serves_them() {
+    let mut both = makers(&["GLAVE_ANTHROPIC_KEY", "GLAVE_OPENAI_KEY"]);
+    both.credits = true;
+    both.judge = Judge::Model("gpt-6-luna".into());
+    both.entries = vec![ModelEntry {
+        id: "gpt-6.1-sol".into(),
+        name: Some("Sol".into()),
+    }];
+    let catalogs = makers_catalogs();
+    let built = both.build(&[], &catalogs).unwrap();
+    // The default is Anthropic's; the judge's model and Sol are OpenAI's, never Anthropic's.
+    assert_eq!(
+        first_for(&built, Purpose::Main, "claude-sonnet-5-5"),
+        "anthropic/claude-sonnet-5-5"
+    );
+    assert_eq!(
+        first_for(&built, Purpose::Judge, "gpt-6-luna"),
+        "openai/gpt-6-luna"
+    );
+    assert_eq!(
+        first_for(&built, Purpose::Main, "gpt-6.1-sol"),
+        "openai/gpt-6.1-sol"
+    );
+    let ids: Vec<&str> = built.models.offered.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "gpt-6.1-sol",
+            "gpt-6-luna"
+        ],
+        "each priced, so each offered where credits are kept"
+    );
+    let sol = built.models.offered.iter().find(|m| m.id == "gpt-6.1-sol");
+    let named = sol.map(|model| model.name.as_str());
+    assert_eq!(named, Some("Sol"), "named as the settings name it");
+}
+
+#[test]
+fn the_model_the_settings_choose_is_the_default_at_the_server_s_account_that_serves_it() {
+    let mut both = makers(&["GLAVE_ANTHROPIC_KEY", "GLAVE_OPENAI_KEY"]);
+    both.chosen = Some("gpt-6-luna".into());
+    both.main_from = Some(Source::Env("GLAVE_MODEL"));
+    both.idle = Some(Duration::from_secs(7));
+    let catalogs = makers_catalogs();
+    let built = both.build(&[], &catalogs).unwrap();
+    let default = Some(("gpt-6-luna".to_owned(), "openai".to_owned()));
+    assert_eq!(built.models.default, default);
+    assert_eq!(
+        first_for(&built, Purpose::Main, "gpt-6-luna"),
+        "openai/gpt-6-luna"
+    );
+    let endpoint = built.endpoint.unwrap();
+    assert_eq!(endpoint.key_from, "GLAVE_OPENAI_KEY");
+    assert_eq!(
+        endpoint.provider.idle_timeout.as_secs(),
+        7,
+        "GLAVE_IDLE_TIMEOUT"
+    );
+    // One none of them serves leaves the first offered the default.
+    both.chosen = Some("gemma4:12b".into());
+    let built = both.build(&[], &catalogs).unwrap();
+    let first = Some(("claude-sonnet-5-5".to_owned(), "anthropic".to_owned()));
+    assert_eq!(built.models.default, first);
 }

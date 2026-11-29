@@ -123,6 +123,9 @@ pub(crate) async fn wire(
     let workspace = crate::sandboxing::workspace(&folder, &mut setup, &processes).await?;
     let choices = &setup.choices;
     let configured = crate::providers::endpoint(choices)?;
+    crate::providers::check_stand_ins()?;
+    let environment = crate::providers::environment;
+    crate::providers::check_floor(choices.router_floor.as_ref(), &environment)?;
     let store = store(&setup, &processes).await?;
     let identity = identity::load_or_make(&store).await?;
     let (asked, told) = asked_here(&folder, &setup, &store, identity.person, asking).await?;
@@ -512,14 +515,15 @@ async fn line_up(
     let ledgers = if no_ledgers {
         None
     } else {
-        crate::providers::check_stand_ins()?;
         let accounts = crate::accounts::open(store, person).await?;
         Some((accounts, Catalogs::open(store, person).await?))
     };
+    // The server's own accounts at the makers offer nothing until listed: listed now, before
+    // anyone asks, where they never were.
     let (accounts, catalogs) = match &ledgers {
         Some((accounts, catalogs)) => (
             accounts.accounts().await?.providers,
-            catalogs.latest().await?,
+            crate::providers::first_listed(&lineup, catalogs).await?,
         ),
         None => (Vec::new(), Vec::new()),
     };

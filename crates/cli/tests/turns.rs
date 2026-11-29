@@ -199,6 +199,7 @@ fn a_turn_goes_through_the_person_s_server_which_asks_once_for_a_new_folder() {
     // Every terminal is gone; the server they started is not.
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_glave"))
         .args(["server", "status"])
+        .envs(NO_MAKERS)
         .env("GLAVE_HOME", &place.home)
         .output()
         .unwrap();

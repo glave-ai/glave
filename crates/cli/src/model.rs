@@ -194,7 +194,7 @@ mod tests {
             provider,
             claude: None,
             model: "m".into(),
-            at: "GLAVE_BASE_URL".into(),
+            at: Some("GLAVE_BASE_URL".into()),
             key_from: "GLAVE_API_KEY",
         };
         Model::for_endpoint(&endpoint).unwrap()
@@ -230,7 +230,7 @@ mod tests {
                 models,
             }),
             model: "m".into(),
-            at: "[provider]".into(),
+            at: Some("[provider]".into()),
             key_from: "GLAVE_API_KEY",
         };
         let levels = |endpoint: &Endpoint, model: &str| {
@@ -302,7 +302,7 @@ mod tests {
             }),
             provider,
             model: "google/gemini-3.5-flash".into(),
-            at: "[provider]".into(),
+            at: Some("[provider]".into()),
             key_from: "GLAVE_API_KEY",
         };
         let both = Model::for_endpoint(&endpoint).unwrap();

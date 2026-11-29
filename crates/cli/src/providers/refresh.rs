@@ -8,18 +8,66 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use glave_event::{At, Catalog, CatalogModel, ProviderConnected, ProviderKind};
-use glave_ports::{Clock as _, Failure, SystemClock};
+use glave_ports::{Clock as _, Failure, SystemClock, spoken};
 use glave_session::Refreshed;
 use glave_session::protocol::ApiError;
 
 use super::{
-    ModelAccounts, catalog_of, check, endpoint_of, endpoints, images, invalid, provider_failed,
-    refused, service,
+    Lineup, ModelAccounts, catalog_of, check, endpoint_of, endpoints, images, invalid,
+    provider_failed, refused, service,
 };
+use crate::catalogs::Catalogs;
 use crate::model::Model;
 
 /// How old a catalog grows before it is listed again.
 const DAY: Duration = Duration::from_hours(24);
+
+/// How long a server starting with accounts of its own at the makers that have no catalog yet
+/// waits for their first listing: a maker's list answers in a second or two, and one that is
+/// slow is given most of its own 20 seconds, the others after it the rest.
+const FIRST_LISTING: Duration = Duration::from_secs(30);
+
+/// The catalogs `kept` keeps, with those of `lineup`'s own accounts at the makers that have none
+/// yet listed first and kept, as on a fresh store or with a key just set, so the server's first
+/// `model/list` offers their models. Listed within [`FIRST_LISTING`]; one that can't be is
+/// listed again when the server is next asked for its models, as any account is.
+pub(crate) async fn first_listed(lineup: &Lineup, kept: &Catalogs) -> anyhow::Result<Vec<Catalog>> {
+    let catalogs = kept.latest().await?;
+    let makers = lineup.makers().iter();
+    let unlisted: Vec<&ProviderConnected> = makers
+        .filter(|account| catalog_of(account, &catalogs).is_none())
+        .collect();
+    if unlisted.is_empty() {
+        return Ok(catalogs);
+    }
+    let now = At::from(SystemClock.now());
+    let listing = async {
+        let mut fresh = Vec::new();
+        for account in unlisted {
+            match listed(account, None, now).await {
+                Ok((catalog, _)) => fresh.push(catalog),
+                Err(error) => {
+                    let error = &error.message;
+                    tracing::warn!(%error, "could not list the models of a maker's account");
+                }
+            }
+        }
+        fresh
+    };
+    let Ok(fresh) = tokio::time::timeout(FIRST_LISTING, listing).await else {
+        let waited = spoken(FIRST_LISTING);
+        tracing::warn!(
+            "the makers' models were not listed within {waited}: they follow once they are"
+        );
+        return Ok(catalogs);
+    };
+    if fresh.is_empty() {
+        return Ok(catalogs);
+    }
+    let catalogs = fresh.into_iter().fold(catalogs, with);
+    kept.keep(catalogs.clone()).await?;
+    Ok(catalogs)
+}
 
 /// How long after a refresh that failed, or one under way, the next is tried.
 const RETRY: Duration = Duration::from_hours(1);

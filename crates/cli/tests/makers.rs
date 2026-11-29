@@ -18,6 +18,16 @@ use crate::support::*;
 /// wrote 10, and Claude Sonnet 5.5 and GPT-6.1 Sol cost $2 a million tokens in and $10 out.
 const EACH: i64 = 100 * 2_000 + 10 * 10_000;
 
+/// OpenAI's list of models, as its API answers `GET /v1/models`: one glave's price list prices,
+/// one it doesn't.
+fn openai_models() -> chat::Reply {
+    let listed = json!({"object": "list", "data": [
+        {"id": "gpt-6.1-sol", "object": "model", "created": 2, "owned_by": "openai"},
+        {"id": "gpt-unpriced-9", "object": "model", "created": 1, "owned_by": "openai"},
+    ]});
+    chat::Reply::Status(200, listed.to_string())
+}
+
 /// The ids `model/list` offers.
 fn offered(api: &Api) -> Vec<String> {
     let listed = api.call("model/list", json!({}));
@@ -37,20 +47,12 @@ fn two_makers_serve_at_once_and_where_credits_are_kept_only_priced_models_are_of
         {"id": "claude-sonnet-5-5", "type": "model", "created_at": "2026-11-01T00:00:00Z"},
         {"id": "claude-unpriced-9", "type": "model", "created_at": "2026-10-01T00:00:00Z"},
     ], "has_more": false});
-    let openai_models = json!({"object": "list", "data": [
-        {"id": "gpt-6.1-sol", "object": "model", "created": 2, "owned_by": "openai"},
-        {"id": "gpt-unpriced-9", "object": "model", "created": 1, "owned_by": "openai"},
-    ]});
     let claude = messages::FakeServer::start(vec![
         messages::Reply::Status(200, anthropic_models.to_string()),
         messages::Reply::text("From Claude."),
     ])
     .unwrap();
-    let gpt = FakeServer::start(vec![
-        chat::Reply::Status(200, openai_models.to_string()),
-        chat::Reply::text("From GPT."),
-    ])
-    .unwrap();
+    let gpt = FakeServer::start(vec![openai_models(), chat::Reply::text("From GPT.")]).unwrap();
     let (anthropic_key, openai_key) = (any_secret(), any_secret());
     let env = [
         ("GLAVE_ANTHROPIC_KEY", anthropic_key.as_str()),
@@ -62,10 +64,11 @@ fn two_makers_serve_at_once_and_where_credits_are_kept_only_priced_models_are_of
     let (_served, url, _) = serve_http_at(&place, "http://127.0.0.1:9/v1", &[], &env);
     let api = Api::new(&place, &url);
 
-    // No one connected an account, and the server's own are read all the same.
-    let refreshed = api.call("provider/refresh", json!({}));
-    assert_eq!(refreshed["result"]["providers"], json!([]), "{refreshed}");
+    // No one connected an account, and the server's own were listed as it started, so its
+    // first `model/list` offers them.
     assert_eq!(offered(&api), ["claude-sonnet-5-5", "gpt-6.1-sol"]);
+    let providers = api.call("provider/list", json!({}));
+    assert_eq!(providers["result"]["providers"], json!([]), "{providers}");
     let listed = api.call("model/list", json!({}));
     let services: Vec<&Value> = (listed["result"]["models"].as_array().unwrap().iter())
         .map(|model| &model["providers"])
@@ -102,5 +105,47 @@ fn two_makers_serve_at_once_and_where_credits_are_kept_only_priced_models_are_of
             .iter()
             .all(|request| request.authorization.as_deref() == Some(&bearer)),
         "OpenAI's key on every request"
+    );
+}
+
+#[test]
+fn a_person_s_account_at_the_same_maker_never_takes_the_place_of_the_server_s_own() {
+    let place = place("makers-precedence");
+    let replies = vec![
+        openai_models(),
+        openai_models(),
+        chat::Reply::text("From GPT."),
+    ];
+    let gpt = FakeServer::start(replies).unwrap();
+    let (server_key, their_key) = (any_secret(), any_secret());
+    let env = [
+        ("GLAVE_OPENAI_KEY", server_key.as_str()),
+        ("GLAVE_OPENAI_URL", gpt.url()),
+    ];
+    let (_served, url, _) = serve_http_at(&place, "http://127.0.0.1:9/v1", &[], &env);
+    let api = Api::new(&place, &url);
+    // The person on this computer connects their own account at the same maker.
+    let connected = api.call(
+        "provider/connect",
+        json!({"kind": "openai", "key": their_key}),
+    );
+    assert!(connected.get("result").is_some(), "{connected}");
+    let run = at_the_terminal(&place);
+    let (sent, said) = run(&["--model", "gpt-6.1-sol", "hello"]);
+    assert!(sent && said.contains("From GPT."), "{said}");
+    let asked = gpt.received();
+    assert_eq!(
+        asked.len(),
+        3,
+        "the server's listing, the person's check, then one call"
+    );
+    let bearer = |key: &str| Some(format!("Bearer {key}"));
+    assert!(
+        asked[1].authorization == bearer(&their_key),
+        "their key, checked as they connected it"
+    );
+    assert!(
+        asked[2].authorization == bearer(&server_key),
+        "the server's own account serves the model"
     );
 }

@@ -27,6 +27,7 @@ fn client_command(place: &Place, args: &[&str], token: Option<&str>) -> Command 
     let mut command = Command::new(env!("CARGO_BIN_EXE_glave"));
     command
         .args(args)
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_HOME", &home)
         .env("NO_COLOR", "1")

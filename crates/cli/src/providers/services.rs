@@ -4,6 +4,7 @@
 //! may be stood in for by a server on this computer, for tests and for trying glave by hand
 //! (`cargo xtask try-org`), never by one elsewhere, since the keys for that service go to it.
 
+use glave_config::policy::{Chosen, RouterFloorFile};
 use glave_event::{Principal, ProviderConnected, ProviderId, ProviderKind, Secret};
 use glave_provider_openai::Config;
 use jiff::Timestamp;
@@ -66,10 +67,16 @@ pub(super) fn known(kind: ProviderKind, url: Option<&str>) -> Option<&'static Se
     })
 }
 
+/// What a variable of the server's own environment holds; tests pass their own instead.
+pub(crate) fn environment(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
 impl Service {
-    /// Where glave reaches it: the stand-in on this computer its variable names, else its API.
-    pub(super) fn base_url(&self) -> String {
-        let set = self.stand_in_from(std::env::var(self.stand_in).ok());
+    /// Where glave reaches it: the stand-in on this computer its variable names in `variables`,
+    /// else its API.
+    pub(super) fn base_url(&self, variables: &dyn Fn(&str) -> Option<String>) -> String {
+        let set = self.stand_in_from(variables(self.stand_in));
         set.ok().flatten().unwrap_or_else(|| self.api.to_owned())
     }
 
@@ -97,12 +104,42 @@ impl Service {
     }
 }
 
-/// Refuses to start with a stand-in for any service that is not on this computer.
+/// Refuses, as the server starts, a stand-in for any service that is not on this computer.
 pub(crate) fn check_stand_ins() -> anyhow::Result<()> {
     for service in &SERVICES {
-        service.stand_in_from(std::env::var(service.stand_in).ok())?;
+        service.stand_in_from(environment(service.stand_in))?;
     }
     Ok(())
+}
+
+/// Refuses a floor among a router's providers (`[router_floor]`, `floor`) beside the server's
+/// own accounts at the makers, whose keys `variables` holds, naming both: a floor sends nothing
+/// to a service that isn't a router, so their models would be offered and every call refused.
+pub(crate) fn check_floor(
+    floor: Option<&Chosen<RouterFloorFile>>,
+    variables: &dyn Fn(&str) -> Option<String>,
+) -> anyhow::Result<()> {
+    let Some(floor) =
+        floor.filter(|floor| crate::gateway::router_floor(Some(&floor.value)).is_some())
+    else {
+        return Ok(());
+    };
+    let set = |key: &&str| variables(key).is_some_and(|key| !key.trim().is_empty());
+    let keys: Vec<&str> = SERVICES.iter().filter_map(|s| s.key).filter(set).collect();
+    anyhow::ensure!(
+        keys.is_empty(),
+        "[router_floor] (from {}) and {} both say where the models come from, but a floor \
+         refuses every service that isn't a router, so the makers' models would serve no one: \
+         unset one",
+        floor.from,
+        keys.join(" and ")
+    );
+    Ok(())
+}
+
+/// Whether the server holds an account of its own at any maker, by the keys `variables` holds.
+pub(crate) fn any_maker(variables: &dyn Fn(&str) -> Option<String>) -> bool {
+    !makers(variables).is_empty()
 }
 
 /// An account of the server's own at `kind` and `url`, with `key`, offering `models` until its
@@ -167,6 +204,37 @@ mod tests {
             "{said}"
         );
         assert!(said.contains("stands in for OpenAI"), "{said}");
+        let at = |name: &str| (name == "GLAVE_OPENAI_URL").then(|| "http://[::1]:9/v1".into());
+        assert_eq!(openai.base_url(&at), "http://[::1]:9/v1");
+        assert_eq!(openai.base_url(&|_| None), "https://api.openai.com/v1");
+    }
+
+    #[test]
+    fn a_floor_beside_the_makers_is_refused_naming_both() {
+        let floor = |based_in: &[&str]| Chosen {
+            value: RouterFloorFile {
+                based_in: based_in.iter().map(|code| (*code).to_owned()).collect(),
+                ..RouterFloorFile::default()
+            },
+            from: glave_config::policy::Source::File("/srv/glave/config.toml".into()),
+        };
+        let openai = |name: &str| (name == "GLAVE_OPENAI_KEY").then(any_secret);
+        let refused = check_floor(Some(&floor(&["US"])), &openai).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "[router_floor] (from /srv/glave/config.toml) and GLAVE_OPENAI_KEY both say where \
+             the models come from, but a floor refuses every service that isn't a router, so \
+             the makers' models would serve no one: unset one"
+        );
+        assert!(
+            check_floor(Some(&floor(&["US"])), &|_| None).is_ok(),
+            "no maker"
+        );
+        assert!(
+            check_floor(Some(&floor(&[])), &openai).is_ok(),
+            "a floor asking nothing"
+        );
+        assert!(check_floor(None, &openai).is_ok());
     }
 
     #[test]

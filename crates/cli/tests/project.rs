@@ -282,6 +282,7 @@ fn an_untrusted_projects_judge_is_ignored_with_the_reason_but_off_applies() {
     );
     let explained = Command::new(env!("CARGO_BIN_EXE_glave"))
         .args(["policy", "explain"])
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_HOME", &place.home)
         .env("GLAVE_MODEL", "gemma4:12b")
@@ -313,6 +314,7 @@ fn policy_explain_shows_the_project_s_trust() {
     let explain = || {
         Command::new(env!("CARGO_BIN_EXE_glave"))
             .args(["policy", "explain"])
+            .envs(NO_MAKERS)
             .current_dir(&place.project)
             .env("GLAVE_HOME", &place.home)
             .env("GLAVE_MODEL", "gemma4:12b")

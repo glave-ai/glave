@@ -35,8 +35,9 @@ use crate::gateway::GatewaySwitch;
 use crate::model;
 
 pub(crate) use describe::{identity, service_name};
-pub(crate) use lineup::{Built, Lineup, endpoint};
-pub(crate) use services::check_stand_ins;
+pub(crate) use lineup::{Built, Lineup, among_makers, endpoint};
+pub(crate) use refresh::first_listed;
+pub(crate) use services::{check_floor, check_stand_ins, environment};
 
 /// The longest key taken, in bytes.
 const LONGEST_KEY: usize = 4096;
@@ -219,17 +220,29 @@ impl Providers for ModelAccounts {
 /// Whether `url` is where glave reaches OpenRouter, its stand-in on this computer when one is
 /// set: the only place an account's key may go.
 fn at_openrouter(url: &str) -> bool {
-    services::known(ProviderKind::Openrouter, None)
-        .is_some_and(|known| known.base_url().trim_end_matches('/') == url.trim_end_matches('/'))
+    services::known(ProviderKind::Openrouter, None).is_some_and(|known| {
+        let base = known.base_url(&environment);
+        base.trim_end_matches('/') == url.trim_end_matches('/')
+    })
 }
 
-/// The endpoint of `model` at `account`, with its key. A service glave knows is reached at its
-/// stand-in on this computer when one is set, and named as that service wherever it is reached:
-/// OpenRouter's stand-in too is a router, and Anthropic's speaks its Messages API.
+/// The endpoint of `model` at `account`, with its key, as [`endpoint_from`] reaches it with the
+/// server's own environment.
 pub(crate) fn endpoint_of(account: &ProviderConnected, model: &str) -> Option<Endpoint> {
+    endpoint_from(account, model, &environment)
+}
+
+/// The endpoint of `model` at `account`, with its key. A service glave knows is reached at the
+/// stand-in on this computer `variables` name, if any, and named as that service wherever it is
+/// reached: OpenRouter's stand-in too is a router, and Anthropic's speaks its Messages API.
+fn endpoint_from(
+    account: &ProviderConnected,
+    model: &str,
+    variables: &dyn Fn(&str) -> Option<String>,
+) -> Option<Endpoint> {
     let known = services::known(account.kind, account.url.as_deref());
     let base = match known {
-        Some(known) => known.base_url(),
+        Some(known) => known.base_url(variables),
         None => account.url.clone()?,
     };
     let mut provider = Config::for_url(base, Some(account.key.expose().to_owned()))?;
@@ -244,20 +257,24 @@ pub(crate) fn endpoint_of(account: &ProviderConnected, model: &str) -> Option<En
         config: model::messages(&provider),
         models: model::Family::All,
     });
-    // The server's own account at a maker has its key in a variable of the server's.
-    let own = account.by == Principal::glave();
-    let variable = own
-        .then(|| services::key_variable(account.kind, account.url.as_deref()))
-        .flatten();
     Some(Endpoint {
         // A stand-in stands in for a service elsewhere.
         local: known.is_none() && provider.is_local(),
         provider,
         claude,
         model: model.to_owned(),
-        at: variable.map_or_else(|| AT.to_owned(), |variable| format!("{variable}'s account")),
-        key_from: variable.unwrap_or(KEY_FROM),
+        // glave knows where a service it knows is; another server is where its account says.
+        at: known.is_none().then(|| AT.to_owned()),
+        key_from: own_key(account).unwrap_or(KEY_FROM),
     })
+}
+
+/// The variable of the server's environment that holds `account`'s key, where it is the server's
+/// own account at a maker.
+fn own_key(account: &ProviderConnected) -> Option<&'static str> {
+    let own = account.by == Principal::glave();
+    own.then(|| services::key_variable(account.kind, account.url.as_deref()))
+        .flatten()
 }
 
 /// The account as a client may see it, with its models as `catalogs` list them: never its key.
@@ -367,10 +384,16 @@ fn refused(account: &ProviderConnected, error: &ProviderError) -> ApiError {
     let failure = error.failure();
     let service = service(account);
     let message = match failure {
-        Failure::Refused => format!(
-            "{service} did not accept that key: check that you copied all of it and that it is \
-             still active"
-        ),
+        // The server's own key is in its environment, never pasted.
+        Failure::Refused => match own_key(account) {
+            Some(variable) => format!(
+                "{service} did not accept the key in {variable}: check that it is still active"
+            ),
+            None => format!(
+                "{service} did not accept that key: check that you copied all of it and that it \
+                 is still active"
+            ),
+        },
         Failure::NoCredit => {
             format!("your account at {service} has no credit left: add some there, then try again")
         }
@@ -401,9 +424,10 @@ mod tests {
     #[test]
     fn the_server_s_own_maker_accounts_are_reached_as_their_services_and_name_their_keys() {
         let every = |name: &str| name.ends_with("_KEY").then(any_secret);
+        // No stand-in: each maker's own API, whatever this test's environment says.
         let reached: Vec<Endpoint> = services::makers(&every)
             .iter()
-            .map(|account| endpoint_of(account, "m").unwrap())
+            .map(|account| endpoint_from(account, "m", &every).unwrap())
             .collect();
         let named: Vec<(&str, &str, &str)> = reached
             .iter()
@@ -433,15 +457,28 @@ mod tests {
         );
         let messages = reached.iter().map(|endpoint| endpoint.claude.is_some());
         assert_eq!(messages.collect::<Vec<_>>(), [true, false, false]);
-        assert!(reached.iter().all(|endpoint| !endpoint.local));
+        assert!(
+            reached
+                .iter()
+                .all(|endpoint| !endpoint.local && endpoint.at.is_none())
+        );
+        // Its refused key is the server's, never one pasted.
+        let anthropic = &services::makers(&every)[0];
+        let refusal = refused(anthropic, &ProviderError::Credentials("no".into()));
+        let said = refusal.message.to_string();
+        assert_eq!(
+            said,
+            "Anthropic did not accept the key in GLAVE_ANTHROPIC_KEY: check that it is still active"
+        );
         // A person's account at Anthropic's address, as another server, is still Anthropic's.
         let mut theirs = services::makers(&every).remove(0);
         let person = glave_event::PrincipalId::new(SystemClock.now(), [7; 10]).unwrap();
         theirs.by = Principal::person(person);
         theirs.kind = ProviderKind::Compatible;
         theirs.url = Some(format!("https://{}", model::ANTHROPIC_HOST));
-        let endpoint = endpoint_of(&theirs, "m").unwrap();
+        let endpoint = endpoint_from(&theirs, "m", &every).unwrap();
         assert_eq!(endpoint.provider.provider, "anthropic");
         assert_eq!(endpoint.key_from, KEY_FROM);
+        assert_eq!(endpoint.at.as_deref(), Some(AT));
     }
 }

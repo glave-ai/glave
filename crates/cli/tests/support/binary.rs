@@ -150,13 +150,16 @@ pub(crate) fn glave(place: &Place, server: &FakeServer, args: &[&str], stdin: &s
 pub(crate) const SEARCH_STAND_IN: (&str, &str) =
     ("GLAVE_SEARCH_URL", "http://127.0.0.1:9/res/v1/web/search");
 
-/// No key of the server's own at any maker, given to every glave a test starts, so none reaches
-/// a maker whatever keys the test's own environment holds (a key left empty is none); a test may
-/// give its own.
-pub(crate) const NO_MAKERS: [(&str, &str); 3] = [
+/// No key of the server's own at any maker, and no stand-in for one, given to every glave a test
+/// starts that may run models, so none reaches a maker whatever the test's own environment holds
+/// (a variable left empty is unset); a test may give its own.
+pub(crate) const NO_MAKERS: [(&str, &str); 6] = [
     ("GLAVE_ANTHROPIC_KEY", ""),
     ("GLAVE_OPENAI_KEY", ""),
     ("GLAVE_DEEPINFRA_KEY", ""),
+    ("GLAVE_ANTHROPIC_URL", ""),
+    ("GLAVE_OPENAI_URL", ""),
+    ("GLAVE_DEEPINFRA_URL", ""),
 ];
 
 /// `glave` started with `args`, still running, and stopped when dropped.
@@ -280,6 +283,7 @@ impl Drop for Stopped<'_> {
     fn drop(&mut self) {
         let stopped = Command::new(env!("CARGO_BIN_EXE_glave"))
             .args(["server", "stop"])
+            .envs(NO_MAKERS)
             .env("GLAVE_HOME", &self.0.home)
             .env(Lifeline::VARIABLE, &self.0.lifeline.path)
             .stdin(Stdio::null())

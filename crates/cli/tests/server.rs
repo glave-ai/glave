@@ -11,13 +11,14 @@ use glave_ports::MAX_SOCKET_PATH;
 use glave_ports::testing::Running;
 use glave_provider_openai::fake::FakeServer;
 
-use crate::support::{IN_TERMINAL, Lifeline, Place, Stopped, place, text};
+use crate::support::{IN_TERMINAL, Lifeline, NO_MAKERS, Place, Stopped, place, text};
 
 /// `glave` with `args` in `place`, with nothing from the person's own setup, still running.
 fn start(place: &Place, args: &[&str]) -> Running {
     std::fs::create_dir_all(&place.home).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_glave"))
         .args(args)
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_HOME", &place.home)
         .env(Lifeline::VARIABLE, &place.lifeline.path)
@@ -48,6 +49,7 @@ fn in_terminal(place: &Place, args: &[&str]) -> Running {
     std::fs::create_dir_all(&place.home).unwrap();
     let child = Command::new("python3")
         .args(python)
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_HOME", &place.home)
         .env(Lifeline::VARIABLE, &place.lifeline.path)

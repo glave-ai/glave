@@ -301,6 +301,7 @@ fn a_bad_idle_timeout_is_refused_before_anything_runs() {
     let server = FakeServer::start(Vec::new()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_glave"))
         .args(["--model", "m", "hi"])
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_BASE_URL", server.url())
         .env("GLAVE_HOME", &place.home)

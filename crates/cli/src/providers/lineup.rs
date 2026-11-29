@@ -1,11 +1,15 @@
 //! Which models glave runs: the model the flags, the environment or `config.toml` choose, at
-//! its endpoint, first and the default, as before; then the models of the server's own
-//! accounts and of those the person connected, the first account's first model the default
-//! when nothing else chooses one. Where the server keeps credits, a model no one can price is
-//! not offered. Built again whenever the accounts change.
+//! the server they name, first and the default, as before, or where they name none, at the
+//! server's own account at a maker that serves it; then the models of the server's own accounts
+//! and of those the person connected (`gathered.rs`), the first offered the default when nothing
+//! chooses one. Where the server keeps credits, a model no one can price is not offered. Built
+//! again whenever the accounts change.
+
+mod gathered;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use glave_config::policy::{Choices, Constraints, ModelEntry, Source, check_model};
 use glave_event::{Catalog, CatalogModel, CatalogProvider, ProviderConnected, ProviderKind};
@@ -15,18 +19,23 @@ use glave_session::Models;
 use glave_session::protocol::ModelInfo;
 
 use crate::config::Endpoint;
-use crate::gateway::{Allowed, free_if_here, gateway, offered, routing_if_router};
+use crate::gateway::{Allowed, gateway, offered, routing_if_router};
 use crate::model::Model;
 use crate::setup::Setup;
 
-use super::describe::{self, cards_for, rank, service_name};
+use super::describe::{self, cards_for, service_name};
 use super::services;
+use gathered::Gathered;
 
 /// What the models are built from, kept to build them again.
 #[derive(Clone)]
 pub(crate) struct Lineup {
-    /// The endpoint the settings choose, when they choose a model.
+    /// The endpoint the settings choose, when they choose a model at a server they name
+    /// (`GLAVE_BASE_URL`, its default, or `[provider]`).
     pub(crate) configured: Option<Endpoint>,
+    /// The model the settings choose where they name no server, beside the server's own
+    /// accounts at the makers: the first of those that serves it serves it.
+    chosen: Option<String>,
     judge: Judge,
     judge_from: Source,
     main_from: Option<Source>,
@@ -39,6 +48,8 @@ pub(crate) struct Lineup {
     prices: Vec<PriceEntry>,
     /// The server's own accounts at the makers, each from its key in the server's environment.
     makers: Vec<ProviderConnected>,
+    /// How long their models may send nothing, where the server says (`GLAVE_IDLE_TIMEOUT`).
+    idle: Option<Duration>,
 }
 
 /// The models of one lineup: the gateway to them, what `model/list` offers, and the endpoint
@@ -54,7 +65,9 @@ impl Lineup {
     /// The lineup of `setup`'s choices, with `configured` the endpoint they choose, if any.
     pub(crate) fn new(setup: &Setup, configured: Option<Endpoint>) -> Self {
         let choices = &setup.choices;
+        let chosen = choices.model.as_ref().filter(|_| configured.is_none());
         Self {
+            chosen: chosen.map(|model| model.value.clone()),
             configured,
             judge: choices.judge.value.clone(),
             judge_from: choices.judge.from.clone(),
@@ -73,8 +86,15 @@ impl Lineup {
                 .prices
                 .as_ref()
                 .map_or_else(Vec::new, |prices| prices.value.clone()),
-            makers: services::makers(&|name| std::env::var(name).ok()),
+            makers: services::makers(&services::environment),
+            // One that doesn't read was refused already, by [`endpoint`].
+            idle: crate::config::idle_timeout().ok().flatten(),
         }
+    }
+
+    /// The server's own accounts at the makers.
+    pub(super) fn makers(&self) -> &[ProviderConnected] {
+        &self.makers
     }
 
     /// The account of the server's own that the endpoint its settings choose is, when that is
@@ -147,74 +167,40 @@ impl Lineup {
     /// The models of the configured endpoint, of the server's own accounts, and of `accounts`,
     /// as their services' `catalogs` describe them, those the policy allows, and where the
     /// server keeps credits those with a price: one entry per model, whichever accounts run it,
-    /// in the order of their services' [`rank`].
+    /// in the order their services are tried (`describe::rank`).
     pub(crate) fn build(
         &self,
         accounts: &[ProviderConnected],
         catalogs: &[Catalog],
     ) -> anyhow::Result<Built> {
         let prices = self.prices()?;
-        let mut targets: Vec<(u8, Target)> = Vec::new();
-        let mut media = Vec::new();
-        let mut about = HashMap::new();
-        let mut first = None;
-        let own = self.own_account();
-        let main = self.configured.as_ref().map(|e| e.model.as_str());
-        // Only the server's own OpenRouter is narrowed to the models its settings name.
-        let accounts = own
-            .iter()
-            .map(|account| (account, main))
-            .chain(self.makers.iter().map(|account| (account, None)))
-            .chain(accounts.iter().map(|account| (account, None)));
-        for (account, own_main) in accounts {
-            let Some(mut endpoint) = super::endpoint_of(account, "") else {
-                continue;
-            };
-            let provider = endpoint.provider.provider.clone();
-            let allowed = self.allowed_at(account, catalogs, (&provider, own_main));
-            if allowed.is_empty() {
-                continue;
-            }
-            if let Some(configured) = self.configured.as_ref().filter(|_| own_main.is_some()) {
-                endpoint.provider.idle_timeout = configured.provider.idle_timeout;
-            }
-            let handle: Arc<dyn glave_gateway::Model> = Arc::new(Model::for_endpoint(&endpoint)?);
-            let catalog = super::catalog_of(account, catalogs);
-            let providers: Arc<[CatalogProvider]> =
-                catalog.map_or_else(Arc::default, |catalog| catalog.providers.clone().into());
-            let mut kept = None;
-            for model in allowed {
-                let target = target_at(&handle, &provider, model, catalog, &providers);
-                let target = free_if_here(prices.priced(target), &endpoint);
-                // Where people pay for what they use, no call to a model no one can price is
-                // sent, so none is offered.
-                if self.credits && target.price.is_none() {
-                    continue;
-                }
-                kept.get_or_insert(model);
-                about.insert(target.name.clone(), (catalog, service_name(&provider)));
-                targets.push((rank(account.kind), target));
-            }
-            if media.is_empty() && account.kind == ProviderKind::Openrouter {
-                media = super::media::routes(&handle, catalog, &providers, &self.constraints);
-            }
-            if let Some(model) = kept {
-                model.clone_into(&mut endpoint.model);
-                first.get_or_insert(endpoint);
-            }
-        }
+        let Gathered {
+            mut targets,
+            media,
+            about,
+            first,
+        } = self.gathered(accounts, catalogs, &prices)?;
         // Stable: each service's models keep their order.
         targets.sort_by_key(|(rank, _)| *rank);
-        let Some(endpoint) = self.configured.clone().or(first) else {
+        let Some(endpoint) = self.default_at(catalogs, first) else {
             return Ok(Built::default());
         };
         let allowed = self.allowed(&prices);
-        let judge = self.judge.model(&endpoint.model);
+        // Where the settings name no server, the judge's model and each of `[[models]]` are an
+        // account's that serves them, and only otherwise the default's service's.
+        let theirs = |model: &str| {
+            self.configured.is_none() && targets.iter().any(|(_, target)| target.model == model)
+        };
+        let judge = self.judge.model(&endpoint.model).filter(|m| !theirs(m));
+        let entries: Vec<ModelEntry> = (self.entries.iter())
+            .filter(|entry| !theirs(entry.id.trim()))
+            .cloned()
+            .collect();
         let mut gateway = gateway(
             Model::for_endpoint(&endpoint)?,
             &endpoint,
             judge.as_deref(),
-            &self.entries,
+            &entries,
             targets.into_iter().map(|(_, target)| target).collect(),
             &allowed,
         )?;
@@ -232,12 +218,56 @@ impl Lineup {
             endpoint: Some(endpoint),
         })
     }
+
+    /// Where the default model is: at the server the settings name, else at the first of the
+    /// server's own accounts at the makers whose catalog lists the model they choose, else
+    /// `first`, the first account's that offers a model.
+    fn default_at(&self, catalogs: &[Catalog], first: Option<Endpoint>) -> Option<Endpoint> {
+        if let Some(configured) = &self.configured {
+            return Some(configured.clone());
+        }
+        let Some(model) = self.chosen.as_deref() else {
+            return first;
+        };
+        let serves =
+            |account: &&ProviderConnected| super::offered_by(account, catalogs).contains(&model);
+        let at = (self.makers.iter().find(serves)).and_then(|a| self.maker_endpoint(a, model));
+        let listed = (self.makers.iter()).all(|a| super::catalog_of(a, catalogs).is_some());
+        if at.is_none() && listed {
+            tracing::warn!(
+                model = %model,
+                "none of the server's own accounts at the makers serves the model the settings \
+                 choose, so the first model offered is the default"
+            );
+        }
+        at.or(first)
+    }
+
+    /// The endpoint of `model` at `account`, one of the server's own at a maker: its models
+    /// may send nothing for as long as the server's settings say.
+    fn maker_endpoint(&self, account: &ProviderConnected, model: &str) -> Option<Endpoint> {
+        let mut endpoint = super::endpoint_of(account, model)?;
+        if let Some(idle) = self.idle {
+            endpoint.provider.idle_timeout = idle;
+        }
+        Some(endpoint)
+    }
 }
 
-/// The endpoint model calls go to: the model chosen's, if any is.
+/// Whether the model the settings choose is one of the server's own accounts' at the makers:
+/// where it holds one and the settings name no server of their own (`GLAVE_BASE_URL`,
+/// `[provider]`), whose default would be a model server on this computer.
+pub(crate) fn among_makers(choices: &Choices) -> bool {
+    choices.provider.is_none()
+        && std::env::var_os("GLAVE_BASE_URL").is_none()
+        && services::any_maker(&services::environment)
+}
+
+/// The endpoint model calls go to: the model chosen's, at the server the settings name; none
+/// where they choose none, or name no server and it is [`among_makers`].
 pub(crate) fn endpoint(choices: &Choices) -> anyhow::Result<Option<Endpoint>> {
     let idle = crate::config::idle_timeout()?;
-    let Some(model) = &choices.model else {
+    let Some(model) = choices.model.as_ref().filter(|_| !among_makers(choices)) else {
         return Ok(None);
     };
     let mut endpoint =

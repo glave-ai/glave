@@ -93,6 +93,7 @@ fn history_goes_to_the_database_the_store_url_names() {
     );
     let listed = Command::new(env!("CARGO_BIN_EXE_glave"))
         .arg("threads")
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_HOME", &place.home)
         .env("GLAVE_STORE_URL", &store)
@@ -145,6 +146,7 @@ fn two_homes_on_one_database_read_one_trust_record() {
     let explain = |place: &Place| {
         let output = Command::new(env!("CARGO_BIN_EXE_glave"))
             .args(["policy", "explain"])
+            .envs(NO_MAKERS)
             .current_dir(&place.project)
             .env("GLAVE_HOME", &place.home)
             .env("GLAVE_STORE_URL", &store)

@@ -33,9 +33,9 @@ pub(crate) struct Endpoint {
     pub(crate) model: String,
     /// True when the model runs on this computer, so a missing cost means $0.
     pub(crate) local: bool,
-    /// The setting that says where the endpoint is: `GLAVE_BASE_URL`, or `[provider]` and
-    /// its file.
-    pub(crate) at: String,
+    /// The setting that says where the endpoint is: `GLAVE_BASE_URL`, `[provider]` and its file,
+    /// or another server's account; none for a service whose address glave knows itself.
+    pub(crate) at: Option<String>,
     /// The variable the key came from, or would: `GLAVE_API_KEY` unless a cloud's own.
     pub(crate) key_from: &'static str,
 }
@@ -62,7 +62,7 @@ pub(crate) fn endpoint(
             provider: reached.provider,
             claude: reached.claude,
             model,
-            at: format!("[provider] (from {})", chosen.from),
+            at: Some(format!("[provider] (from {})", chosen.from)),
             key_from: reached.key_from.unwrap_or(KEY),
         });
     }
@@ -81,7 +81,7 @@ pub(crate) fn endpoint(
         provider,
         claude: None,
         model,
-        at: "GLAVE_BASE_URL".to_owned(),
+        at: Some("GLAVE_BASE_URL".to_owned()),
         key_from: KEY,
     })
 }
@@ -93,7 +93,7 @@ pub(crate) fn fix(failure: Failure, endpoint: &Endpoint) -> Option<String> {
         .host()
         .unwrap_or_else(|| "the server".to_owned());
     let model = &endpoint.model;
-    let (at, key) = (&endpoint.at, endpoint.key_from);
+    let (at, key) = (endpoint.at.as_deref(), endpoint.key_from);
     Some(match failure {
         Failure::Refused if endpoint.provider.auth.is_none() => {
             format!("{host} wants a key: set {key}")
@@ -106,10 +106,16 @@ pub(crate) fn fix(failure: Failure, endpoint: &Endpoint) -> Option<String> {
         Failure::NoCredit => {
             format!("the account behind {key} has no credit left at {host}")
         }
-        Failure::UnknownModel => format!(
-            "check the model id {model} (--model or GLAVE_MODEL), and that {at} points at the \
-             right server ({host})"
-        ),
+        Failure::UnknownModel => match at {
+            Some(at) => format!(
+                "check the model id {model} (--model or GLAVE_MODEL), and that {at} points at \
+                 the right server ({host})"
+            ),
+            None => format!(
+                "check the model id {model} (--model or GLAVE_MODEL): {host} serves no model by \
+                 that name"
+            ),
+        },
         Failure::TooLong => "the conversation is longer than the model's context window: run \
              /compact, start a new thread, or set GLAVE_CONTEXT_WINDOW to the model's real window"
             .to_owned(),
@@ -119,12 +125,15 @@ pub(crate) fn fix(failure: Failure, endpoint: &Endpoint) -> Option<String> {
         Failure::Unavailable => format!(
             "{host} is failing on its side even after 4 retries: try again shortly, or another model"
         ),
-        Failure::Unreachable if endpoint.local => {
-            format!("is the model server running on this computer? {at} points at {host}")
-        }
-        Failure::Unreachable => {
-            format!("check the network, and that {at} points at the right server ({host})")
-        }
+        Failure::Unreachable => match at {
+            Some(at) if endpoint.local => {
+                format!("is the model server running on this computer? {at} points at {host}")
+            }
+            Some(at) => {
+                format!("check the network, and that {at} points at the right server ({host})")
+            }
+            None => format!("check the network: glave could not reach {host}"),
+        },
         Failure::Silent => format!(
             "{model} sent nothing for {} s: a slow local model may need a larger GLAVE_IDLE_TIMEOUT",
             endpoint.provider.idle_timeout.as_secs()
@@ -134,9 +143,12 @@ pub(crate) fn fix(failure: Failure, endpoint: &Endpoint) -> Option<String> {
         {
             format!("the server at {host} sent a response glave could not read")
         }
-        Failure::Malformed => {
-            format!("the server at {host} may not speak OpenAI's chat completions API: check {at}")
-        }
+        Failure::Malformed => match at {
+            Some(at) => format!(
+                "the server at {host} may not speak OpenAI's chat completions API: check {at}"
+            ),
+            None => format!("{host} sent a response glave could not read"),
+        },
         Failure::Rejected | Failure::OverBudget => return None,
     })
 }
@@ -185,7 +197,7 @@ mod tests {
             provider,
             claude: None,
             model: "anthropic/claude-haiku-5.5".into(),
-            at: "GLAVE_BASE_URL".into(),
+            at: Some("GLAVE_BASE_URL".into()),
             key_from: KEY,
         }
     }
@@ -225,11 +237,29 @@ mod tests {
     #[test]
     fn a_cloud_s_fixes_name_its_own_settings() {
         let mut azure = endpoint("https://acme.openai.azure.com/openai/v1", Some("az-1"));
-        azure.at = "[provider] (from /srv/glave/config.toml)".into();
+        azure.at = Some("[provider] (from /srv/glave/config.toml)".into());
         azure.key_from = "AZURE_OPENAI_API_KEY";
         let fix = |failure| fix(failure, &azure).unwrap_or_default();
         assert!(fix(Failure::Refused).contains("check AZURE_OPENAI_API_KEY"));
         assert!(fix(Failure::Unreachable).contains("[provider] (from /srv/glave/config.toml)"));
         assert!(fix(Failure::UnknownModel).contains("acme.openai.azure.com"));
+    }
+
+    #[test]
+    fn a_service_whose_address_glave_knows_is_named_plainly() {
+        let mut maker = endpoint("https://api.openai.com/v1", Some(&any_secret()));
+        (maker.at, maker.key_from) = (None, "GLAVE_OPENAI_KEY");
+        maker.model = "gpt-6-luna".into();
+        let fix = |failure| fix(failure, &maker).unwrap_or_default();
+        assert_eq!(
+            fix(Failure::UnknownModel),
+            "check the model id gpt-6-luna (--model or GLAVE_MODEL): api.openai.com serves no \
+             model by that name"
+        );
+        assert_eq!(
+            fix(Failure::Unreachable),
+            "check the network: glave could not reach api.openai.com"
+        );
+        assert!(fix(Failure::Refused).contains("check GLAVE_OPENAI_KEY"));
     }
 }
