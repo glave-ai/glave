@@ -329,8 +329,9 @@ page = "https://developers.openai.com/api/docs/pricing"
 
 # GPT Image, by the image token: text in at `input`, images in and out apart, as OpenAI's Images
 # API counts them. The page says the cached input of GPT Image 2 and 2.5 applies only through the
-# Responses API, which glave doesn't use, so only the 2.6 models have a cache price here; cached
-# images in ($2) are not, as the Images API counts none.
+# Responses API, which glave doesn't use, so they have no cache price here; cached images in are
+# not priced, as the Images API counts none. GPT Image 1 Mini, the cheapest, stands in at `low`
+# where no other model of that tier is reached.
 
 [[prices]]
 service = "openai"
@@ -368,6 +369,16 @@ input = "5"
 image_input = "8"
 image_output = "30"
 date = "2026-11-24"
+page = "https://developers.openai.com/api/docs/pricing"
+
+[[prices]]
+service = "openai"
+model = "gpt-image-1-mini"
+input = "2"
+image_input = "2.50"
+cache_read = "0.20"
+image_output = "8"
+date = "2026-11-29"
 page = "https://developers.openai.com/api/docs/pricing"
 
 [[prices]]

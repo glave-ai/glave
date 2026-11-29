@@ -291,4 +291,11 @@ fn an_image_at_openai_is_held_and_charged_at_the_list_s_prices_its_images_in_apa
     assert_eq!(charged.amount, dollars(cost));
     assert!(charged.price_list.starts_with("glave "), "{charged:?}");
     assert_eq!(balance(&credits), 1 + 1_000_000_000 - cost);
+
+    // An answer that says nothing of what it used is charged what was held, never nothing.
+    let unsaid = answer("openai", "gpt-image-2.6-flare", 0, 0);
+    openai.script.lock().unwrap().push_back(Ok(unsaid));
+    let made = block_on!(gateway.make(&asked, &MediaAsk::default())).unwrap();
+    assert_eq!(made.completion.cost, None, "its receipt says no cost");
+    assert_eq!(balance(&credits), 1 + 1_000_000_000 - cost - held);
 }

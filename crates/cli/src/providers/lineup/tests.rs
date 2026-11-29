@@ -388,9 +388,13 @@ fn image_targets(built: &Built) -> Vec<&str> {
 fn images_go_through_the_server_s_own_openai_where_it_makes_them_and_openrouter_otherwise() {
     let mut both = lineup(OPENROUTER, "openrouter", "vendor/main");
     both.credits = true;
+    let mut openai = catalog(ProviderKind::Openai, None, &["gpt-6-luna"], false);
+    openai.images = ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"]
+        .map(CatalogModel::new)
+        .into();
     let catalogs = [
         catalog(ProviderKind::Openrouter, None, &["vendor/main"], true),
-        catalog(ProviderKind::Openai, None, &["gpt-6-luna"], false),
+        openai,
     ];
     let routed = both.build(&[], &catalogs).unwrap();
     let at_openrouter = [
@@ -417,8 +421,11 @@ fn images_go_through_the_server_s_own_openai_where_it_makes_them_and_openrouter_
         [
             "openrouter/google/gemini-nano-banana-2.1",
             "openai/gpt-image-2.6-flare",
+            "openrouter/openai/gpt-image-2.6-flare",
             "openai/gpt-image-2.6-sunburst",
-        ]
+            "openrouter/openai/gpt-image-2.6-sunburst",
+        ],
+        "OpenAI's own first, OpenRouter's behind it; no Mini, which its list doesn't show"
     );
     let gateway = direct.gateway.as_ref().unwrap();
     assert!(gateway.serves(Purpose::ImageEdit), "priced by glave's list");

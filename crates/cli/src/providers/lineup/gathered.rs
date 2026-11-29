@@ -8,14 +8,13 @@ use std::sync::Arc;
 
 use glave_event::{Catalog, CatalogProvider, ProviderConnected, ProviderKind};
 use glave_gateway::{PriceList, Target};
-use glave_ports::Quality;
 
 use super::{Lineup, target_at};
 use crate::config::Endpoint;
 use crate::gateway::free_if_here;
 use crate::model::Model;
 use crate::providers::describe::{rank, service_name};
-use crate::providers::media::{at_openai, at_openrouter};
+use crate::providers::media::{Serving, at_openai, at_openrouter};
 
 /// Whose an account is, which says what it offers and how its models are reached.
 #[derive(Clone, Copy)]
@@ -35,9 +34,9 @@ pub(super) struct Gathered<'c> {
     /// Each model's target, with the [`rank`] of its service.
     pub(super) targets: Vec<(u8, Target)>,
     /// The image tiers the server's own account at OpenAI serves through OpenAI's own API.
-    pub(super) own_images: Vec<(Quality, Target)>,
+    pub(super) own_images: Vec<Serving>,
     /// The image tiers through the first router read.
-    pub(super) routed_images: Vec<(Quality, Target)>,
+    pub(super) routed_images: Vec<Serving>,
     /// Each target's own catalog, and its service in a person's words.
     pub(super) about: HashMap<String, (Option<&'c Catalog>, String)>,
     /// The endpoint of the first account that offers a model, at that model.
@@ -118,7 +117,7 @@ impl<'c> Gathered<'c> {
         }
         let server_s = matches!(whose, Whose::Server);
         if self.own_images.is_empty() && server_s && account.kind == ProviderKind::Openai {
-            self.own_images = at_openai(&handle, prices);
+            self.own_images = at_openai(&handle, catalog, prices);
         }
         if self.routed_images.is_empty() && account.kind == ProviderKind::Openrouter {
             self.routed_images = at_openrouter(&handle, catalog, &providers);

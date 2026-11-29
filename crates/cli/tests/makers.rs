@@ -183,8 +183,13 @@ fn the_server_s_own_openai_makes_images_through_its_images_api_at_the_list_s_pri
         "usage": {"input_tokens": 50, "output_tokens": 6_240,
             "input_tokens_details": {"text_tokens": 50, "image_tokens": 0}}});
     let asked = json!({"prompt": "a red circle"});
+    // OpenAI's list of models, GPT Image among them, which its image tiers are offered by.
+    let listed = json!({"object": "list", "data": [
+        {"id": "gpt-6.1-sol", "object": "model", "created": 2, "owned_by": "openai"},
+        {"id": "gpt-image-2.6-flare", "object": "model", "created": 1, "owned_by": "system"},
+    ]});
     let gpt = FakeServer::start(vec![
-        openai_models(),
+        chat::Reply::Status(200, listed.to_string()),
         chat::Reply::tool_call("call_1", "image_generate", &asked),
         chat::Reply::Status(200, drawn.to_string()),
         chat::Reply::text("Drawn."),
@@ -225,5 +230,9 @@ fn the_server_s_own_openai_makes_images_through_its_images_api_at_the_list_s_pri
             &json!("1024x1024")
         )
     );
-    assert_eq!(asked[2].authorization, Some(format!("Bearer {key}")));
+    let bearer = format!("Bearer {key}");
+    assert!(
+        asked[2].authorization.as_deref() == Some(bearer.as_str()),
+        "OpenAI's key"
+    );
 }

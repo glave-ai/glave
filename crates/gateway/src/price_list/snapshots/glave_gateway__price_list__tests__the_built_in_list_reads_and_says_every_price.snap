@@ -2,7 +2,7 @@
 source: crates/gateway/src/price_list/tests.rs
 expression: lines(&list)
 ---
-glave 2026-11-24
+glave 2026-11-29
 anthropic claude-fable-5: in 10 out 50 read 1 write 12.5 long None images None images in None request 0 (2026-11-24, https://platform.claude.com/docs/en/about-claude/pricing)
 anthropic claude-fable-5-1: in 10 out 50 read 0.25 write 12.5 long None images None images in None request 0 (2026-11-24, https://platform.claude.com/docs/en/about-claude/pricing)
 anthropic claude-fable-5-2: in 8 out 40 read 0.2 write 10 long None images None images in None request 0 (2026-11-24, https://platform.claude.com/docs/en/about-claude/pricing)
@@ -59,6 +59,7 @@ openai gpt-6.1-sol: in 2 out 10 read 0.1 write 2.5 long Some((272000, ["4", "15"
 openai gpt-6.1-terra: in 1 out 5 read 0.05 write 1.25 long Some((272000, ["2", "7.5", "0.1", "2.5"])) images None images in None request 0 (2026-11-24, https://developers.openai.com/api/docs/pricing)
 openai gpt-6.2-astra: in 8 out 40 read 0.4 write 10 long Some((272000, ["16", "60", "0.8", "20"])) images None images in None request 0 (2026-11-24, https://developers.openai.com/api/docs/pricing)
 openai gpt-6.2-sol: in 2 out 10 read 0.1 write 2.5 long Some((272000, ["4", "15", "0.2", "5"])) images None images in None request 0 (2026-11-24, https://developers.openai.com/api/docs/pricing)
+openai gpt-image-1-mini: in 2 out 0 read 0.2 write 2 long None images Some("8") images in Some("2.5") request 0 (2026-11-29, https://developers.openai.com/api/docs/pricing)
 openai gpt-image-2: in 5 out 0 read 5 write 5 long None images Some("30") images in Some("8") request 0 (2026-11-24, https://developers.openai.com/api/docs/pricing)
 openai gpt-image-2.5-flare: in 5 out 0 read 5 write 5 long None images Some("30") images in Some("8") request 0 (2026-11-24, https://developers.openai.com/api/docs/pricing)
 openai gpt-image-2.5-sunburst: in 5 out 0 read 5 write 5 long None images Some("30") images in Some("8") request 0 (2026-11-24, https://developers.openai.com/api/docs/pricing)

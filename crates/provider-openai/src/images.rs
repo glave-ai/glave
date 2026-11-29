@@ -207,14 +207,9 @@ fn reference(file: &InlineFile) -> Reference {
     Reference {
         kind: "image_url",
         image_url: Url {
-            url: data_url(file),
+            url: file.data_url(),
         },
     }
-}
-
-/// `file` as a `data:` URL, as both image APIs take an image sent in.
-fn data_url(file: &InlineFile) -> String {
-    format!("data:{};base64,{}", file.media_type, file.data)
 }
 
 /// What `route` asks of the providers, as the image API takes it.

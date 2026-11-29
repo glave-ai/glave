@@ -83,17 +83,11 @@ impl Price {
         rates
     }
 
-    /// What `counts` cost, in billionths of the currency, its price per request included:
-    /// rounded up, so a call that cost anything never counts as free, and at the most there can
-    /// be if it would not fit.
-    pub(crate) fn nanos(&self, counts: &TokenCounts) -> Nanos {
-        self.nanos_with_images(counts, 0)
-    }
-
-    /// What `counts` cost, as [`Self::nanos`] says, `images_in` of the input neither read from
-    /// nor written to the cache being images sent in, at the price of images in where there is
-    /// one.
-    pub(crate) fn nanos_with_images(&self, counts: &TokenCounts, images_in: u64) -> Nanos {
+    /// What `counts` cost, in billionths of the currency, its price per request included,
+    /// `images_in` of the input neither read from nor written to the cache being images sent
+    /// in, at the price of images in where there is one: rounded up, so a call that cost
+    /// anything never counts as free, and at the most there can be if it would not fit.
+    pub(crate) fn nanos(&self, counts: &TokenCounts, images_in: u64) -> Nanos {
         let rates = self.rates(counts);
         let fresh = (counts.input)
             .saturating_sub(counts.cache_read)
@@ -118,7 +112,7 @@ impl Price {
     pub(crate) fn cost(&self, counts: &TokenCounts, images_in: u64) -> Cost {
         Cost {
             amount: Money {
-                nanos: self.nanos_with_images(counts, images_in),
+                nanos: self.nanos(counts, images_in),
                 currency: self.currency,
             },
             price_list: self.list.clone(),
@@ -147,13 +141,13 @@ mod tests {
         };
         // 3 fresh and 3,000 written × $3 + 40,000 cached × $0.30 + 120 out × $15, per million.
         let exact = 9_009_000 + 12_000_000 + 1_800_000;
-        assert_eq!(price.nanos(&counts), Nanos::new(exact));
+        assert_eq!(price.nanos(&counts, 0), Nanos::new(exact));
         let one = TokenCounts {
             input: 1,
             ..TokenCounts::default()
         };
         assert_eq!(
-            price.nanos(&one),
+            price.nanos(&one, 0),
             Nanos::new(3_000),
             "three millionths of a dollar exactly"
         );
@@ -162,7 +156,7 @@ mod tests {
             ..price.clone()
         };
         assert_eq!(
-            tiny.nanos(&one),
+            tiny.nanos(&one, 0),
             Nanos::new(1),
             "a fraction of a billionth is never free"
         );
@@ -182,7 +176,7 @@ mod tests {
             output: u64::MAX,
             reasoning: 0,
         };
-        assert_eq!(price.nanos(&counts), Nanos::MAX);
+        assert_eq!(price.nanos(&counts, 0), Nanos::MAX);
     }
 
     #[test]
@@ -195,7 +189,7 @@ mod tests {
             input: 10,
             ..TokenCounts::default()
         };
-        assert_eq!(price.nanos(&counts), Nanos::ZERO);
+        assert_eq!(price.nanos(&counts, 0), Nanos::ZERO);
     }
 
     /// Claude Haiku 5.5's prices: dearer on every token above 100,000 in the prompt.
@@ -229,10 +223,10 @@ mod tests {
         };
         // 20,000 fresh × $0.10 + 60,000 read × $0.01 + 20,000 written × $0.125 + 1,000 × $0.50.
         let short = 2_000_000 + 600_000 + 2_500_000 + 500_000;
-        assert_eq!(haiku().nanos(&counts(100_000)), Nanos::new(short));
+        assert_eq!(haiku().nanos(&counts(100_000), 0), Nanos::new(short));
         // 20,001 fresh × $0.50 + 60,000 × $0.05 + 20,000 × $0.625 + 1,000 × $2.50.
         let long = 10_000_500 + 3_000_000 + 12_500_000 + 2_500_000;
-        assert_eq!(haiku().nanos(&counts(100_001)), Nanos::new(long));
+        assert_eq!(haiku().nanos(&counts(100_001), 0), Nanos::new(long));
     }
 
     #[test]
@@ -246,7 +240,10 @@ mod tests {
             output: 1_000,
             ..TokenCounts::default()
         };
-        assert_eq!(gpt_image.nanos(&counts), Nanos::new(500_000 + 30_000_000));
+        assert_eq!(
+            gpt_image.nanos(&counts, 0),
+            Nanos::new(500_000 + 30_000_000)
+        );
         // Of the 100 read, 60 are an image's, at its own price where it has one.
         let reading = Price {
             image_input_per_mtok: Some(Nanos::new(8_000_000_000)),
@@ -254,14 +251,14 @@ mod tests {
         };
         let read = 40 * 5_000 + 60 * 8_000;
         let images = Nanos::new(read + 30_000_000);
-        assert_eq!(reading.nanos_with_images(&counts, 60), images);
+        assert_eq!(reading.nanos(&counts, 60), images);
         assert_eq!(
-            gpt_image.nanos_with_images(&counts, 60),
-            gpt_image.nanos(&counts),
+            gpt_image.nanos(&counts, 60),
+            gpt_image.nanos(&counts, 0),
             "with no price for images in, at the price of input"
         );
         assert_eq!(
-            reading.nanos_with_images(&counts, 1_000),
+            reading.nanos(&counts, 1_000),
             Nanos::new(100 * 8_000 + 30_000_000),
             "never more images than it read"
         );
@@ -269,7 +266,10 @@ mod tests {
             per_request: Nanos::new(5_000_000),
             ..Price::per_mtok("test", Nanos::ZERO, Nanos::ZERO, Nanos::ZERO)
         };
-        assert_eq!(search.nanos(&TokenCounts::default()), Nanos::new(5_000_000));
+        assert_eq!(
+            search.nanos(&TokenCounts::default(), 0),
+            Nanos::new(5_000_000)
+        );
     }
 
     proptest::proptest! {
@@ -294,7 +294,7 @@ mod tests {
                 ..TokenCounts::default()
             };
             let scaled = i128::from(fresh + cached + output) * i128::from(per_mtok);
-            let cost = i128::from(price.nanos(&counts).get());
+            let cost = i128::from(price.nanos(&counts, 0).get());
             proptest::prop_assert!(cost * 1_000_000 >= scaled);
             proptest::prop_assert!((cost - 1) * 1_000_000 < scaled);
         }

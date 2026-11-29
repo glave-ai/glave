@@ -362,7 +362,7 @@ fn worst(target: &Target, request: &ModelRequest, needs: &Needs<'_>, price: &Pri
         ..TokenCounts::default()
     };
     Money {
-        nanos: price.nanos_with_images(&counts, images),
+        nanos: price.nanos(&counts, images),
         currency: Currency::USD,
     }
 }

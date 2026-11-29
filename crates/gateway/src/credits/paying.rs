@@ -96,9 +96,9 @@ impl<'a> Paying<'a> {
                     output: counts.output.max(self.came()),
                     ..counts
                 };
-                self.price.nanos_with_images(&counts, images_in)
+                self.price.nanos(&counts, images_in)
             } else {
-                self.price.nanos_with_images(&counts, images_in)
+                self.price.nanos(&counts, images_in)
             }
         });
         self.counted(cost).await;
@@ -142,7 +142,7 @@ impl<'a> Paying<'a> {
             output: self.came(),
             ..TokenCounts::default()
         };
-        self.price.nanos(&counts)
+        self.price.nanos(&counts, 0)
     }
 
     /// The tokens of its answer that came so far.

@@ -204,7 +204,8 @@ impl Lineup {
             targets.into_iter().map(|(_, target)| target).collect(),
             &allowed,
         )?;
-        let media = super::media::routes(own_images, routed_images, &self.constraints);
+        let images = own_images.into_iter().chain(routed_images);
+        let media = super::media::routes(images, &self.constraints);
         for (purpose, targets) in media {
             gateway = gateway.with_route(purpose, targets)?;
         }

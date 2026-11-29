@@ -60,6 +60,6 @@ pub struct Made {
     pub completion: Completion,
     /// Of the tokens its usage says it read, those of the images sent in, where its provider
     /// counts them apart from text (OpenAI's Images API): what a price for images in is paid
-    /// on. None where it counts none apart.
+    /// on. 0 where it counts none apart.
     pub images_in: u64,
 }

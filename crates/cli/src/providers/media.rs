@@ -1,8 +1,9 @@
 //! Which models serve glave's media tools (`specs/gateway.md`, "Media tools"): each quality tier
 //! its own model and settings, through its maker's own API where the server holds an account of
-//! its own there (OpenAI's, for GPT Image), else through OpenRouter's image API, by the first
-//! OpenRouter account the lineup reads (the server's own, else the person's). A tool with
-//! neither is not offered.
+//! its own there that lists the model (OpenAI's, for GPT Image), then through OpenRouter's image
+//! API, by the first OpenRouter account the lineup reads (the server's own, else the person's).
+//! A tier whose model OpenAI doesn't make has one of OpenAI's standing in for it, after every
+//! other. A tool with none of them is not offered.
 
 use std::sync::Arc;
 
@@ -14,76 +15,147 @@ use serde_json::{Map, Value};
 
 use super::describe::service_name;
 
-/// One tier as the server's settings give it by default: its model, at OpenRouter and at
-/// OpenAI's own API where OpenAI makes it, what it is sent beside each call, whether it makes a
-/// transparent background, the most tokens of images it gives out, and the shape it is asked
-/// for an edit that asks none.
+/// One tier as the server's settings give it by default: its model at OpenRouter, what it is
+/// sent there beside each call, whether it makes a transparent background, the most tokens of
+/// images it gives out, and the shape it is asked for an edit that asks none; and its model at
+/// OpenAI's own API.
 struct Default {
     quality: Quality,
     model: &'static str,
-    openai: Option<&'static str>,
     setting: (&'static str, &'static str),
     transparent: bool,
     output_tokens: u32,
     edit_aspect_ratio: Option<&'static str>,
+    openai: AtOpenAi,
+}
+
+/// A tier's model at OpenAI's own Images API, sent only what OpenAI's API reference lists for
+/// it, which wins where OpenAI's image guide says more, until a real call shows otherwise
+/// (`specs/gateway.md`, "Media tools").
+struct AtOpenAi {
+    model: &'static str,
+    /// The quality it is asked for: the tier's, at most the highest the reference lists for it.
+    quality: &'static str,
+    /// Whether the reference lists a transparent background for it.
+    transparent: bool,
+    /// The most tokens of images it gives out at that quality, as a tier's own.
+    output_tokens: u32,
+    /// Where it comes among its tier's targets.
+    place: Place,
+}
+
+/// Where a target comes among its tier's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    /// The tier's own model, at its maker's own API.
+    Maker,
+    /// The tier's own model, through a router.
+    Router,
+    /// Another model, standing in for the tier's, after every other.
+    StandIn,
 }
 
 /// The image tiers, as the owner's design of 2026-11-12 maps them: Google's for trying ideas,
-/// OpenAI's for the rest. Their most output tokens, what a call's hold counts, from the
-/// providers' own pages (2026-11-12): Nano Banana 2.1 makes a 1K image in 1,120 tokens and bills
-/// its thinking too, at a quarter of the image rate, so 4,096 at the image rate leaves room for
-/// about 11,900 of thinking; GPT Image at quality high makes its largest standard size,
-/// 1536x1024, in 6,240 tokens; at max, nothing is documented, and its largest image, 8,294,400
-/// pixels, is 32,906 tokens at high's rate, so twice that.
+/// OpenAI's for the rest, and OpenAI's cheapest, GPT Image 1 Mini at `low`, standing in for
+/// Google's ($2 a million tokens of text in, $2.50 of images in, $8 of images out, beside $5,
+/// $8 and $30 for the rest: OpenAI's pricing page, read 2026-11-29). Their most output tokens,
+/// what a call's hold counts, from the providers' own pages (2026-11-12): Nano Banana 2.1 makes
+/// a 1K image in 1,120 tokens and bills its thinking too, at a quarter of the image rate, so
+/// 4,096 at the image rate leaves room for about 11,900 of thinking; GPT Image at quality high
+/// makes a standard size in at most 6,240 tokens, and at low in at most 408; at max, nothing is
+/// documented, and its largest image, 8,294,400 pixels, is 32,906 tokens at high's rate, so
+/// twice that. OpenAI's API reference lists `low` to `high` for GPT Image 2.6 and 1 Mini, and a
+/// transparent background for neither (2026-11-29).
 const IMAGES: [Default; 3] = [
     Default {
         quality: Quality::Low,
         model: "google/gemini-nano-banana-2.1",
-        openai: None,
         setting: ("resolution", "1K"),
         transparent: false,
         output_tokens: 4_096,
         edit_aspect_ratio: None,
+        openai: AtOpenAi {
+            model: "gpt-image-1-mini",
+            quality: "low",
+            transparent: false,
+            output_tokens: 1_024,
+            place: Place::StandIn,
+        },
     },
     Default {
         quality: Quality::Medium,
         model: "openai/gpt-image-2.6-flare",
-        openai: Some("gpt-image-2.6-flare"),
         setting: ("quality", "high"),
         transparent: true,
         output_tokens: 8_192,
         edit_aspect_ratio: Some("auto"),
+        openai: AtOpenAi {
+            model: "gpt-image-2.6-flare",
+            quality: "high",
+            transparent: false,
+            output_tokens: 8_192,
+            place: Place::Maker,
+        },
     },
     Default {
         quality: Quality::High,
         model: "openai/gpt-image-2.6-sunburst",
-        openai: Some("gpt-image-2.6-sunburst"),
         setting: ("quality", "max"),
         transparent: true,
         output_tokens: 65_536,
         edit_aspect_ratio: Some("auto"),
+        openai: AtOpenAi {
+            model: "gpt-image-2.6-sunburst",
+            quality: "high",
+            transparent: false,
+            output_tokens: 8_192,
+            place: Place::Maker,
+        },
     },
 ];
 
-impl Default {
-    /// `target` serving this tier, as the server's settings give it.
-    fn serving(&self, target: Target) -> (Quality, Target) {
-        let (key, value) = self.setting;
-        let settings = Map::from_iter([(key.to_owned(), Value::from(value))]);
-        let tier = Tier {
-            quality: self.quality,
-            settings,
-            transparent: self.transparent,
-            output_tokens: self.output_tokens,
-            edit_aspect_ratio: self.edit_aspect_ratio.map(str::to_owned),
-        };
-        (self.quality, target.in_tier(tier))
+/// A target serving one of the image tiers, and where it comes among the tier's.
+pub(super) struct Serving {
+    quality: Quality,
+    place: Place,
+    target: Target,
+}
+
+/// `target` serving the tier of `quality` in `place`, sent `setting` beside each call, making a
+/// transparent background or not, at most `output_tokens` of images, asked `edit_aspect_ratio`
+/// for an edit that asks none.
+fn serving(
+    (quality, place): (Quality, Place),
+    target: Target,
+    (key, value): (&str, &str),
+    (transparent, output_tokens): (bool, u32),
+    edit_aspect_ratio: Option<&str>,
+) -> Serving {
+    let tier = Tier {
+        quality,
+        settings: Map::from_iter([(key.to_owned(), Value::from(value))]),
+        transparent,
+        output_tokens,
+        edit_aspect_ratio: edit_aspect_ratio.map(str::to_owned),
+    };
+    let target = target.in_tier(tier);
+    Serving {
+        quality,
+        place,
+        target,
     }
 }
 
-/// The image models the tiers name, which a router's catalog reads with their prices.
+/// The image models the tiers name at OpenRouter, which a router's catalog reads with their
+/// prices.
 pub(super) fn models() -> [&'static str; 3] {
     IMAGES.map(|tier| tier.model)
+}
+
+/// The image models the tiers name at OpenAI's own API, which its catalog keeps where its list
+/// of models lists them.
+pub(super) fn openai_models() -> [&'static str; 3] {
+    IMAGES.map(|tier| tier.openai.model)
 }
 
 /// The tiers through the OpenRouter account reached by `handle`, as its `catalog`'s image models
@@ -92,46 +164,60 @@ pub(super) fn at_openrouter(
     handle: &Arc<dyn glave_gateway::Model>,
     catalog: Option<&Catalog>,
     providers: &Arc<[CatalogProvider]>,
-) -> Vec<(Quality, Target)> {
+) -> Vec<Serving> {
     let tier = |tier: &Default| {
         let card = catalog.and_then(|catalog| {
             let card = catalog.images.iter().find(|card| card.id == tier.model)?;
             Some((card, catalog))
         });
         let at = ("openrouter", tier.model);
-        tier.serving(super::lineup::described_at(handle, at, card, providers))
+        let target = super::lineup::described_at(handle, at, card, providers);
+        let can = (tier.transparent, tier.output_tokens);
+        let place = (tier.quality, Place::Router);
+        serving(place, target, tier.setting, can, tier.edit_aspect_ratio)
     };
     IMAGES.iter().map(tier).collect()
 }
 
-/// The tiers OpenAI makes, through the server's own account there reached by `handle`, priced
-/// at `prices`.
+/// The tiers whose model at OpenAI's own API its `catalog` lists, through the server's own
+/// account there reached by `handle`, priced at `prices`.
 pub(super) fn at_openai(
     handle: &Arc<dyn glave_gateway::Model>,
+    catalog: Option<&Catalog>,
     prices: &PriceList,
-) -> Vec<(Quality, Target)> {
+) -> Vec<Serving> {
+    let listed = |model: &str| catalog.is_some_and(|c| c.images.iter().any(|m| m.id == model));
     let tier = |tier: &Default| {
-        let target = Target::new(Arc::clone(handle), "openai", tier.openai?);
-        Some(tier.serving(prices.priced(target.at_service(service_name("openai")))))
+        let at = &tier.openai;
+        if !listed(at.model) {
+            return None;
+        }
+        let target = Target::new(Arc::clone(handle), "openai", at.model);
+        let target = prices.priced(target.at_service(service_name("openai")));
+        let can = (at.transparent, at.output_tokens);
+        let setting = ("quality", at.quality);
+        Some(serving(
+            (tier.quality, at.place),
+            target,
+            setting,
+            can,
+            Some("auto"),
+        ))
     };
     IMAGES.iter().filter_map(tier).collect()
 }
 
-/// The media tools' routes: each image tool's the tiers `own`, a maker's own API, serves, then
-/// those of `routed` it doesn't, lowest first, those the policy allows.
+/// The media tools' routes: each image tool's the tiers `serving` serves, those the policy
+/// allows, lowest first, each tier's in their places.
 pub(super) fn routes(
-    own: Vec<(Quality, Target)>,
-    routed: Vec<(Quality, Target)>,
+    serving: impl IntoIterator<Item = Serving>,
     constraints: &Constraints,
 ) -> Vec<(Purpose, Vec<Target>)> {
-    let served: Vec<Quality> = own.iter().map(|(quality, _)| *quality).collect();
-    let routed = routed.into_iter().filter(|(q, _)| !served.contains(q));
-    let allowed = |(_, target): &(Quality, Target)| {
-        check_model(&target.name, &Source::Default, constraints).is_ok()
-    };
-    let mut tiers: Vec<(Quality, Target)> = own.into_iter().chain(routed).filter(allowed).collect();
-    tiers.sort_by_key(|(quality, _)| *quality);
-    let tiers: Vec<Target> = tiers.into_iter().map(|(_, target)| target).collect();
+    let allowed =
+        |each: &Serving| check_model(&each.target.name, &Source::Default, constraints).is_ok();
+    let mut tiers: Vec<Serving> = serving.into_iter().filter(allowed).collect();
+    tiers.sort_by_key(|each| (each.quality, each.place));
+    let tiers: Vec<Target> = tiers.into_iter().map(|each| each.target).collect();
     if tiers.is_empty() {
         return Vec::new();
     }
@@ -142,109 +228,4 @@ pub(super) fn routes(
 }
 
 #[cfg(test)]
-mod tests {
-    use glave_event::{At, CatalogEndpoint, CatalogModel, Nanos, ProviderKind, TokenPrice};
-    use glave_ports::testing::ScriptedModel;
-
-    use super::*;
-
-    /// The names of `routes`' targets, each image tool's alike.
-    fn names(routes: &[(Purpose, Vec<Target>)]) -> Vec<String> {
-        let purposes: Vec<Purpose> = routes.iter().map(|(purpose, _)| *purpose).collect();
-        assert_eq!(purposes, [Purpose::ImageGenerate, Purpose::ImageEdit]);
-        let [(_, generate), (_, edit)] = routes else {
-            panic!("{purposes:?}");
-        };
-        let names = |targets: &[Target]| targets.iter().map(|t| t.name.clone()).collect();
-        let generating: Vec<String> = names(generate);
-        assert_eq!(generating, names(edit));
-        generating
-    }
-
-    #[test]
-    fn each_image_tool_has_the_three_tiers_priced_from_the_catalog_s_image_models() {
-        let mut flare = CatalogModel::new("openai/gpt-image-2.6-flare");
-        flare.price = Some(TokenPrice {
-            input: Nanos::new(8_000_000_000),
-            output: Nanos::new(30_000_000_000),
-            cache_read: None,
-        });
-        flare.endpoints = vec![CatalogEndpoint {
-            provider: "openai".into(),
-            quantization: None,
-            context: None,
-            max_output: None,
-            price: flare.price,
-            zdr: false,
-            speed: None,
-        }];
-        let catalog = Catalog {
-            kind: ProviderKind::Openrouter,
-            url: None,
-            listed: At::from(jiff::Timestamp::UNIX_EPOCH),
-            models: vec![CatalogModel::new("openai/gpt-image-2.6-flare")],
-            images: vec![flare],
-            providers: Vec::new(),
-        };
-        let handle: Arc<dyn glave_gateway::Model> = Arc::new(ScriptedModel::new(Vec::new()));
-        let none: Arc<[CatalogProvider]> = Arc::from([]);
-        let tiers = at_openrouter(&handle, Some(&catalog), &none);
-        let routes = routes(Vec::new(), tiers, &Constraints::default());
-        assert_eq!(
-            names(&routes),
-            [
-                "openrouter/google/gemini-nano-banana-2.1",
-                "openrouter/openai/gpt-image-2.6-flare",
-                "openrouter/openai/gpt-image-2.6-sunburst",
-            ]
-        );
-        let targets = &routes[0].1;
-        let priced: Vec<bool> = targets.iter().map(|t| t.price.is_some()).collect();
-        assert_eq!(
-            priced,
-            [false, true, false],
-            "priced where the catalog's image models list it, never by its chat models"
-        );
-        let flare = targets.get(1).and_then(|t| t.price.as_ref()).unwrap();
-        assert_eq!(flare.output_per_mtok, Nanos::new(30_000_000_000));
-    }
-
-    #[test]
-    fn the_tiers_openai_makes_go_through_its_own_api_at_the_list_s_price_and_the_rest_routed() {
-        let handle: Arc<dyn glave_gateway::Model> = Arc::new(ScriptedModel::new(Vec::new()));
-        let none: Arc<[CatalogProvider]> = Arc::from([]);
-        let prices = PriceList::built_in().unwrap();
-        let own = at_openai(&handle, &prices);
-        let both = routes(
-            own,
-            at_openrouter(&handle, None, &none),
-            &Constraints::default(),
-        );
-        assert_eq!(
-            names(&both),
-            [
-                "openrouter/google/gemini-nano-banana-2.1",
-                "openai/gpt-image-2.6-flare",
-                "openai/gpt-image-2.6-sunburst",
-            ],
-            "OpenAI's own for its models, OpenRouter's only for the one it doesn't make"
-        );
-        let flare = both[0].1.get(1).and_then(|t| t.price.as_ref()).unwrap();
-        assert!(flare.list.starts_with("glave "), "{}", flare.list);
-        assert_eq!(flare.output_per_mtok, Nanos::ZERO, "its text out");
-        assert_eq!(flare.input_per_mtok, Nanos::new(5_000_000_000));
-        let alone = routes(
-            at_openai(&handle, &prices),
-            Vec::new(),
-            &Constraints::default(),
-        );
-        assert_eq!(
-            names(&alone),
-            [
-                "openai/gpt-image-2.6-flare",
-                "openai/gpt-image-2.6-sunburst"
-            ],
-            "with no OpenRouter, no tier for trying ideas: those calls go to the next"
-        );
-    }
-}
+mod tests;

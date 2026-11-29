@@ -16,23 +16,34 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-use super::{data_url, prompt_and_images};
+use super::prompt_and_images;
 
 /// The size asked for each shape the image tools take, `auto` leaving an edit its image's own:
-/// OpenAI's own sizes for a square and for 3:2 either way; else 1536 pixels on the long side, as
-/// theirs, the short side the nearest multiple of 16, since GPT Image takes any size whose sides
-/// are (OpenAI's image generation guide, read 2026-11-29).
-const SIZES: [(&str, &str); 9] = [
-    ("auto", "auto"),
-    ("1:1", "1024x1024"),
-    ("3:2", "1536x1024"),
-    ("2:3", "1024x1536"),
-    ("4:3", "1536x1152"),
-    ("3:4", "1152x1536"),
-    ("16:9", "1536x864"),
-    ("9:16", "864x1536"),
-    ("21:9", "1536x656"),
+/// for a model the API reference says takes any `WIDTHxHEIGHT` whose sides are multiples of 16
+/// ([`any_size`]), OpenAI's own sizes for a square and for 3:2 either way, else 1536 pixels on the
+/// long side, as theirs, the short side the nearest multiple of 16; for any other, the nearest of
+/// the standard sizes every GPT Image takes, 1024x1024, 1536x1024 and 1024x1536.
+const SIZES: [(&str, &str, &str); 9] = [
+    ("auto", "auto", "auto"),
+    ("1:1", "1024x1024", "1024x1024"),
+    ("3:2", "1536x1024", "1536x1024"),
+    ("2:3", "1024x1536", "1024x1536"),
+    ("4:3", "1536x1152", "1536x1024"),
+    ("3:4", "1152x1536", "1024x1536"),
+    ("16:9", "1536x864", "1536x1024"),
+    ("9:16", "864x1536", "1024x1536"),
+    ("21:9", "1536x656", "1536x1024"),
 ];
+
+/// Whether OpenAI's API reference says `model` takes a size of any width and height: GPT Image
+/// 2 and 2.5, their snapshots too. Where the reference and the image guide disagree (the guide
+/// says GPT Image 2.6 does too), the reference wins, until a real call shows otherwise
+/// (`specs/gateway.md`, "Media tools").
+fn any_size(model: &str) -> bool {
+    model == "gpt-image-2"
+        || model.starts_with("gpt-image-2-")
+        || model.starts_with("gpt-image-2.5-")
+}
 
 /// The request, as the Images API takes it, for an image made or edited: one at a time.
 #[derive(Debug, Serialize)]
@@ -104,14 +115,16 @@ fn own_request<'a>(
 ) -> Result<OwnRequest<'a>, ProviderError> {
     let (prompt, images) = prompt_and_images(request)?;
     let images = images.into_iter().map(|file| SentImage {
-        image_url: data_url(file),
+        image_url: file.data_url(),
     });
     Ok(OwnRequest {
         model: &request.model,
         prompt,
         n: 1,
         images: images.collect(),
-        size: ask.aspect_ratio.as_deref().map(size).transpose()?,
+        size: (ask.aspect_ratio.as_deref())
+            .map(|ratio| size(&request.model, ratio))
+            .transpose()?,
         background: ask.transparent.then_some("transparent"),
         output_format: ask.transparent.then_some("png"),
         safety_identifier: request.end_user.as_ref().map(EndUser::as_str),
@@ -119,12 +132,13 @@ fn own_request<'a>(
     })
 }
 
-/// The size the Images API is asked for an image of shape `ratio`; refused for a shape the image
-/// tools don't take.
-fn size(ratio: &str) -> Result<&'static str, ProviderError> {
-    let found = SIZES.iter().find(|(shape, _)| *shape == ratio);
+/// The size the Images API is asked for an image of shape `ratio` from `model`; refused for a
+/// shape the image tools don't take.
+fn size(model: &str, ratio: &str) -> Result<&'static str, ProviderError> {
+    let found = SIZES.iter().find(|(shape, _, _)| *shape == ratio);
+    let any = any_size(model);
     found
-        .map(|(_, size)| *size)
+        .map(|(_, custom, standard)| if any { *custom } else { *standard })
         .ok_or_else(|| ProviderError::Unserved {
             failure: Failure::Rejected,
             reason: format!("OpenAI's image models make no image of shape {ratio}"),

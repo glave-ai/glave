@@ -137,8 +137,16 @@ pub(crate) const OPENROUTER: &str = "/api/v1";
 pub(crate) const OPENAI: &str = "/openai/v1";
 
 /// The models it lists as OpenAI's: two glave's price list prices, then one it doesn't, which a
-/// glave that keeps credits does not offer.
-const OPENAI_MODELS: [&str; 3] = ["gpt-6.1-terra", "gpt-6-luna", "gpt-try-org-preview"];
+/// glave that keeps credits does not offer; then the GPT Image models glave's image tiers make
+/// images with at OpenAI.
+const OPENAI_MODELS: [&str; 6] = [
+    "gpt-6.1-terra",
+    "gpt-6-luna",
+    "gpt-try-org-preview",
+    "gpt-image-1-mini",
+    "gpt-image-2.6-flare",
+    "gpt-image-2.6-sunburst",
+];
 
 /// Starts the stand-in, answering until it is dropped: a chat anywhere, OpenRouter's lists
 /// under [`OPENROUTER`], OpenAI's under [`OPENAI`].

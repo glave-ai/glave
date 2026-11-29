@@ -230,10 +230,13 @@ fn a_long_prompt_and_a_price_per_request_are_charged_as_the_list_says() {
         input,
         ..TokenCounts::default()
     };
-    assert_eq!(haiku.nanos(&counts(100_000)), Nanos::new(10_000_000));
-    assert_eq!(haiku.nanos(&counts(200_000)), Nanos::new(100_000_000));
+    assert_eq!(haiku.nanos(&counts(100_000), 0), Nanos::new(10_000_000));
+    assert_eq!(haiku.nanos(&counts(200_000), 0), Nanos::new(100_000_000));
     let search = list.price("api.search.brave.com", "search").unwrap();
-    assert_eq!(search.nanos(&TokenCounts::default()), Nanos::new(5_000_000));
+    assert_eq!(
+        search.nanos(&TokenCounts::default(), 0),
+        Nanos::new(5_000_000)
+    );
     assert_eq!(list.name, "glave 2026-11-20");
 }
 

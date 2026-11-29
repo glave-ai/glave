@@ -155,6 +155,34 @@ mod over_http {
         asked
     }
 
+    /// OpenAI's own API, as the fake `server` stands in for it, asked with `key`.
+    fn openai_at(server: &FakeServer, key: &str) -> OpenAiCompatible {
+        OpenAiCompatible::new(Config {
+            provider: "openai".into(),
+            ..Config::for_url(server.url(), Some(key.to_owned())).unwrap()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn an_image_from_openai_that_says_nothing_of_what_it_used_or_what_it_is_counts_nothing_known() {
+        let bare = json!({"created": 1, "data": [{"b64_json": "iVBORw0KGgo="}]});
+        let server = FakeServer::start(vec![Reply::Status(200, bare.to_string())]).unwrap();
+        let provider = openai_at(&server, &fake_secret("sk-"));
+        let mut asked = request();
+        asked.purpose = glave_ports::Purpose::ImageGenerate;
+        let made = block_on!(provider.make(&asked, &glave_ports::MediaAsk::default())).unwrap();
+        assert_eq!(made.files.len(), 1);
+        assert_eq!(made.files[0].media_type, None, "left to its bytes to say");
+        let usage = &made.completion.usage;
+        assert_eq!(usage.counts(), glave_event::TokenCounts::default());
+        assert!(
+            usage.estimated(),
+            "nothing known, which credits charge at its hold"
+        );
+        assert_eq!((made.images_in, made.completion.cost), (0, None));
+    }
+
     #[test]
     fn openai_s_own_images_api_makes_and_edits_saying_the_images_read_apart_and_no_cost() {
         let refused = json!({"error": {
@@ -170,11 +198,7 @@ mod over_http {
         ])
         .unwrap();
         let key = fake_secret("sk-");
-        let provider = OpenAiCompatible::new(Config {
-            provider: "openai".into(),
-            ..Config::for_url(server.url(), Some(key.clone())).unwrap()
-        })
-        .unwrap();
+        let provider = openai_at(&server, &key);
         let mut asked = request();
         asked.model = "gpt-image-2.6-flare".into();
         asked.purpose = glave_ports::Purpose::ImageGenerate;
