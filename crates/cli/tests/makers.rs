@@ -2,7 +2,8 @@
 //! `[credits]` in its settings: with `GLAVE_ANTHROPIC_KEY` and `GLAVE_OPENAI_KEY` in its
 //! environment, each maker a stand-in on this computer, both serve at once, read and offered as
 //! a person's accounts are; only the models glave's price list prices are offered, and each
-//! call is charged at the list's price, since the makers say no cost.
+//! call is charged at the list's price, since the makers say no cost. Google's, with
+//! `GLAVE_GOOGLE_KEY`, is offered, asked and priced by the ids its list names after `models/`.
 
 use glave_ports::testing::any_secret;
 use glave_provider_anthropic::fake as messages;
@@ -24,6 +25,22 @@ fn openai_models() -> chat::Reply {
     let listed = json!({"object": "list", "data": [
         {"id": "gpt-6.1-sol", "object": "model", "created": 2, "owned_by": "openai"},
         {"id": "gpt-unpriced-9", "object": "model", "created": 1, "owned_by": "openai"},
+    ]});
+    chat::Reply::Status(200, listed.to_string())
+}
+
+/// What each answer of Gemini 4 Hydrogen costs at glave's list, in nanos: the fake says it read
+/// 100 tokens and wrote 10, at $1.50 a million tokens in and $7.50 out.
+const HYDROGEN: i64 = 100 * 1_500 + 10 * 7_500;
+
+/// The Gemini API's list of models, as its OpenAI-compatible `GET /models` answers: each id after
+/// `models/`, as Google's own cookbook printed it; one glave's price list prices, one it doesn't,
+/// and one that doesn't chat.
+fn gemini_models() -> chat::Reply {
+    let listed = json!({"object": "list", "data": [
+        {"id": "models/gemini-4-hydrogen", "object": "model", "owned_by": "google"},
+        {"id": "models/gemini-unpriced-9", "object": "model", "owned_by": "google"},
+        {"id": "models/text-embedding-004", "object": "model", "owned_by": "google"},
     ]});
     chat::Reply::Status(200, listed.to_string())
 }
@@ -165,4 +182,53 @@ fn a_maker_that_can_t_be_reached_as_the_server_starts_keeps_none_of_the_others_f
     let (_served, url, _) = serve_http_at(&place, "http://127.0.0.1:9/v1", &[], &env);
     let api = Api::new(&place, &url);
     assert_eq!(offered(&api), ["gpt-6.1-sol", "gpt-unpriced-9"]);
+}
+
+#[test]
+fn google_is_offered_asked_and_charged_by_the_ids_its_list_names_after_models() {
+    let place = place("makers-google");
+    std::fs::create_dir_all(&place.home).unwrap();
+    let settings = "[credits]\nmonthly_limit_usd = 10\n";
+    std::fs::write(place.home.join("config.toml"), settings).unwrap();
+    let replies = vec![gemini_models(), chat::Reply::text("From Gemini.")];
+    let gemini = FakeServer::start(replies).unwrap();
+    let key = any_secret();
+    let env = [
+        ("GLAVE_GOOGLE_KEY", key.as_str()),
+        ("GLAVE_GOOGLE_URL", gemini.url()),
+    ];
+    let (_served, url, _) = serve_http_at(&place, "http://127.0.0.1:9/v1", &[], &env);
+    let api = Api::new(&place, &url);
+
+    // Its key alone is the account: the one model the list prices, by the id its requests take.
+    assert_eq!(offered(&api), ["gemini-4-hydrogen"]);
+    let listed = api.call("model/list", json!({}));
+    let services = &listed["result"]["models"][0]["providers"];
+    assert_eq!(services, &json!(["Google"]), "{listed}");
+
+    let run = at_the_terminal(&place);
+    let (added, said) = run(&["credits", "add", "1", "--reference", "order-1"]);
+    assert!(added, "{said}");
+    let (sent, said) = run(&["--model", "gemini-4-hydrogen", "hello"]);
+    assert!(sent && said.contains("From Gemini."), "{said}");
+    let credits = api.call("credits/get", json!({}));
+    let balance = &credits["result"]["credits"]["account"]["balance"]["nanos"];
+    assert_eq!(balance, &json!(1_000_000_000 - HYDROGEN), "{credits}");
+
+    let asked = gemini.received();
+    assert_eq!(asked.len(), 2, "its models, then one call");
+    assert!(asked[0].line.ends_with("/models"), "{}", asked[0].line);
+    assert!(
+        asked[1].line.ends_with("/chat/completions"),
+        "{}",
+        asked[1].line
+    );
+    assert_eq!(asked[1].body["model"], "gemini-4-hydrogen");
+    let bearer = format!("Bearer {key}");
+    assert!(
+        asked
+            .iter()
+            .all(|request| request.authorization.as_deref() == Some(&bearer)),
+        "Google's key, as a bearer token, on every request"
+    );
 }

@@ -1,16 +1,18 @@
 //! Listing an account's models: when the person adds it, so a key that does not work is
 //! refused at once with what to do, and again whenever its catalog is refreshed. The models
 //! glave offers come from the answer, each as the listing describes it: newest first, only
-//! the language models it can talk with, at most a thousand.
+//! the language models it can talk with, at most a thousand, each by the id its service's
+//! requests and glave's price list name it by.
 
 use std::cmp::Reverse;
 use std::time::Duration;
 
-use glave_event::{CatalogModel, ProviderKind};
+use glave_event::{CatalogModel, ProviderConnected, ProviderKind};
 use glave_ports::ProviderError;
 use serde_json::Value;
 
 use super::card::modalities;
+use super::services::listing_prefix;
 use crate::config::Endpoint;
 use crate::model::Model;
 
@@ -41,12 +43,13 @@ const NOT_CHAT: &[&str] = &[
     "whisper",
 ];
 
-/// The models the account at `endpoint` offers, asked with its key: an error when the key
-/// does not work there, or the service cannot be reached.
+/// The models `account` offers, asked at `endpoint` with its key: an error when the key does
+/// not work there, or the service cannot be reached.
 pub(super) async fn models(
-    kind: ProviderKind,
+    account: &ProviderConnected,
     endpoint: &Endpoint,
 ) -> Result<Vec<CatalogModel>, ProviderError> {
+    let kind = account.kind;
     let model = Model::for_endpoint(endpoint)?;
     let asked = async {
         // OpenRouter lists its models to anyone, so the key is checked on its own.
@@ -65,19 +68,22 @@ pub(super) async fn models(
             .map_err(|_| ProviderError::Timeout {
                 seconds: CHECK.as_secs(),
             })??;
-    Ok(offered(kind, &listing))
+    Ok(offered(kind, account.url.as_deref(), &listing))
 }
 
-/// The models of `listing`, a `/models` answer, that glave offers for an account at `kind`,
-/// each as the listing describes it.
-pub(super) fn offered(kind: ProviderKind, listing: &Value) -> Vec<CatalogModel> {
+/// The models of `listing`, a `/models` answer, that glave offers for an account at `kind` and
+/// `url`, each as the listing describes it, by its id without what that service's list puts
+/// before it.
+pub(super) fn offered(kind: ProviderKind, url: Option<&str>, listing: &Value) -> Vec<CatalogModel> {
     let Some(data) = listing.get("data").and_then(Value::as_array) else {
         return Vec::new();
     };
+    let prefix = listing_prefix(kind, url);
     let mut listed: Vec<(i64, &str, &Value)> = data
         .iter()
         .filter_map(|model| {
             let id = model.get("id")?.as_str()?.trim();
+            let id = id.strip_prefix(prefix).unwrap_or(id);
             let printable = !id.chars().any(|c| c.is_control() || c.is_whitespace());
             let usable =
                 !id.is_empty() && id.len() <= LONGEST_ID && printable && chats(kind, id, model);
@@ -154,7 +160,10 @@ mod tests {
 
     /// The ids `offered` gives.
     fn ids(kind: ProviderKind, listing: &Value) -> Vec<String> {
-        offered(kind, listing).into_iter().map(|m| m.id).collect()
+        offered(kind, None, listing)
+            .into_iter()
+            .map(|m| m.id)
+            .collect()
     }
 
     #[test]
@@ -245,14 +254,38 @@ mod tests {
             ids(ProviderKind::Compatible, &ollama),
             ["gemma4:12b", "qwen3:8b"]
         );
-        let unlisted = offered(ProviderKind::Compatible, &json!({"models": []}));
+        let unlisted = offered(ProviderKind::Compatible, None, &json!({"models": []}));
         assert!(unlisted.is_empty(), "{unlisted:?}");
+    }
+
+    #[test]
+    fn the_gemini_api_s_models_are_offered_by_the_ids_its_requests_take() {
+        // As Google's own cookbook printed its list (google-gemini/cookbook, 2025-02-25).
+        let listing = json!({"object": "list", "data": [
+            {"id": "models/gemini-4-hydrogen", "object": "model", "owned_by": "google"},
+            {"id": "models/text-embedding-004", "object": "model", "owned_by": "google"},
+            {"id": "gemini-4-neon", "object": "model", "owned_by": "google"},
+            {"id": "models/gemini-4-neon", "object": "model", "owned_by": "google"},
+        ]});
+        let at = |url, listing: &Value| -> Vec<String> {
+            let offered = offered(ProviderKind::Compatible, Some(url), listing);
+            offered.into_iter().map(|model| model.id).collect()
+        };
+        let gemini = "https://generativelanguage.googleapis.com/v1beta/openai";
+        let bare = at(gemini, &listing);
+        assert_eq!(bare, ["gemini-4-hydrogen", "gemini-4-neon"], "each once");
+        // Another server's id is its own, whatever it starts with.
+        let vllm = json!({"data": [{"id": "models/llama-4"}]});
+        assert_eq!(at("http://localhost:8000/v1", &vllm), ["models/llama-4"]);
     }
 
     #[test]
     fn an_account_offers_at_most_a_thousand_models() {
         let many: Vec<Value> = (0..1_500).map(|n| json!({"id": format!("m{n}")})).collect();
         let listing = json!({ "data": many });
-        assert_eq!(offered(ProviderKind::Compatible, &listing).len(), MOST);
+        assert_eq!(
+            offered(ProviderKind::Compatible, None, &listing).len(),
+            MOST
+        );
     }
 }

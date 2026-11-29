@@ -123,7 +123,7 @@ impl ModelAccounts {
             by: Principal::person(self.ledger.person()),
         };
         let endpoint = endpoint_of(&account, "").ok_or_else(|| invalid(NOT_AN_ADDRESS))?;
-        let models = check::models(new.kind, &endpoint)
+        let models = check::models(&account, &endpoint)
             .await
             .map_err(|error| refused(&account, &error))?;
         let listed = At::from(SystemClock.now());
@@ -453,10 +453,15 @@ mod tests {
                     "https://api.deepinfra.com/v1/openai",
                     "GLAVE_DEEPINFRA_KEY"
                 ),
+                (
+                    "generativelanguage.googleapis.com",
+                    "https://generativelanguage.googleapis.com/v1beta/openai",
+                    "GLAVE_GOOGLE_KEY"
+                ),
             ]
         );
         let messages = reached.iter().map(|endpoint| endpoint.claude.is_some());
-        assert_eq!(messages.collect::<Vec<_>>(), [true, false, false]);
+        assert_eq!(messages.collect::<Vec<_>>(), [true, false, false, false]);
         assert!(
             reached
                 .iter()

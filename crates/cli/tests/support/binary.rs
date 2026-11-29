@@ -153,13 +153,15 @@ pub(crate) const SEARCH_STAND_IN: (&str, &str) =
 /// No key of the server's own at any maker, and no stand-in for one, given to every glave a test
 /// starts that may run models, so none reaches a maker whatever the test's own environment holds
 /// (a variable left empty is unset); a test may give its own.
-pub(crate) const NO_MAKERS: [(&str, &str); 6] = [
+pub(crate) const NO_MAKERS: [(&str, &str); 8] = [
     ("GLAVE_ANTHROPIC_KEY", ""),
     ("GLAVE_OPENAI_KEY", ""),
     ("GLAVE_DEEPINFRA_KEY", ""),
+    ("GLAVE_GOOGLE_KEY", ""),
     ("GLAVE_ANTHROPIC_URL", ""),
     ("GLAVE_OPENAI_URL", ""),
     ("GLAVE_DEEPINFRA_URL", ""),
+    ("GLAVE_GOOGLE_URL", ""),
 ];
 
 /// `glave` started with `args`, still running, and stopped when dropped.

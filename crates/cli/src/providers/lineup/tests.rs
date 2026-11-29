@@ -36,6 +36,8 @@ const OPENROUTER: &str = "https://openrouter.ai/api/v1";
 
 const DEEPINFRA: &str = "https://api.deepinfra.com/v1/openai";
 
+const GOOGLE: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+
 #[test]
 fn only_openrouter_itself_is_the_servers_own_account() {
     let own = lineup(OPENROUTER, "openrouter", "m").own_account().unwrap();
@@ -106,7 +108,7 @@ fn makers(variables: &[&str]) -> Lineup {
 
 #[test]
 fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models_with_credits() {
-    // As the makers list them: no prices. glave's own list prices three of them.
+    // As the makers list them: no prices. glave's own list prices four of them.
     let catalogs = [
         catalog(
             ProviderKind::Anthropic,
@@ -126,11 +128,18 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
             &["deepseek-ai/DeepSeek-V4.1-Flash-1017", "acme/unpriced"],
             false,
         ),
+        catalog(
+            ProviderKind::Compatible,
+            Some(GOOGLE),
+            &["gemini-4-hydrogen", "gemini-unpriced-9"],
+            false,
+        ),
     ];
     let keys = [
         "GLAVE_ANTHROPIC_KEY",
         "GLAVE_OPENAI_KEY",
         "GLAVE_DEEPINFRA_KEY",
+        "GLAVE_GOOGLE_KEY",
     ];
     let mut all = makers(&keys);
     assert_eq!(
@@ -142,6 +151,8 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
             "gpt-6-luna",
             "deepseek-ai/DeepSeek-V4.1-Flash-1017",
             "acme/unpriced",
+            "gemini-4-hydrogen",
+            "gemini-unpriced-9",
         ],
         "where no credits are kept, every model, priced or not"
     );
@@ -151,7 +162,8 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
         [
             "claude-sonnet-5-5",
             "gpt-6-luna",
-            "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+            "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "gemini-4-hydrogen",
         ],
         "where credits are kept, those the price list prices"
     );
@@ -159,11 +171,20 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
     let default = Some(("claude-sonnet-5-5".to_owned(), "anthropic".to_owned()));
     assert_eq!(built.models.default, default, "the first account's first");
     let gateway = built.gateway.unwrap();
-    let luna = gateway.routes().for_model(Purpose::Main, "gpt-6-luna");
-    let price = luna[0].price.as_ref().map(|price| price.list.as_str());
-    assert!(
-        price.is_some_and(|list| list.starts_with("glave ")),
-        "{price:?}"
+    for model in ["gpt-6-luna", "gemini-4-hydrogen"] {
+        let target = &gateway.routes().for_model(Purpose::Main, model)[0];
+        let price = target.price.as_ref().map(|price| price.list.as_str());
+        assert!(
+            price.is_some_and(|list| list.starts_with("glave ")),
+            "{model}: {price:?}"
+        );
+    }
+    let hydrogen = &gateway
+        .routes()
+        .for_model(Purpose::Main, "gemini-4-hydrogen")[0];
+    assert_eq!(
+        hydrogen.name,
+        "generativelanguage.googleapis.com/gemini-4-hydrogen"
     );
 
     // One key alone works: its maker's first priced model is the default.

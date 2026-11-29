@@ -193,7 +193,7 @@ async fn listed(
     now: At,
 ) -> Result<(Catalog, Option<ApiError>), ApiError> {
     let endpoint = endpoint_of(account, "").ok_or_else(|| invalid(super::NOT_AN_ADDRESS))?;
-    let mut models = check::models(account.kind, &endpoint)
+    let mut models = check::models(account, &endpoint)
         .await
         .map_err(|error| refused(account, &error))?;
     if models.is_empty() {
