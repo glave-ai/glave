@@ -17,6 +17,7 @@ fn memory_run(place: &Place, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_glave"))
         .arg("memory")
         .args(args)
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_HOME", &place.home)
         .env("NO_COLOR", "1")

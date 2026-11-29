@@ -10,7 +10,10 @@
 //! glave's own `schedule`, setting up "check the build" every weekday at 8, so a person can try
 //! the card that confirms it, and the schedule's chat after. Under [`OPENROUTER`] it
 //! answers as OpenRouter too (`router.rs`), for an OpenRouter account connected with any key,
-//! its image API with a picture of its own (`picture.rs`).
+//! its image API with a picture of its own (`picture.rs`). Under [`OPENAI`] it answers as
+//! OpenAI's own API, a maker's, for the server's own account there and an OpenAI account
+//! connected with any key: its models, two of them in glave's price list and one not, and
+//! answers that say what they used and no cost, as a maker's do, so glave's list prices them.
 
 use glave_ports::testing::{FakeHttp, Received};
 use serde_json::json;
@@ -119,20 +122,38 @@ pub(crate) const PRICED_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 /// What every answer says.
 const SAID: &str = "Hello from try-org's stand-in model: it answers every message with this.";
 
-/// What every answer says it cost, in dollars.
-const COST: &str = "0.10";
+/// What every answer says it used, and that it cost a dime, as OpenRouter's `usage.cost` says.
+const ROUTED: &str = r#"{"prompt_tokens":100,"completion_tokens":20,"cost":0.10}"#;
+
+/// What every answer under [`OPENAI`] says it used, and no cost, as a maker's answers say none:
+/// 20,000 tokens read and 1,000 written, a few cents at the prices glave's list gives.
+const DIRECT: &str = r#"{"prompt_tokens":20000,"completion_tokens":1000}"#;
 
 /// Where under the stand-in's address it answers as OpenRouter's API.
 pub(crate) const OPENROUTER: &str = "/api/v1";
 
+/// Where under the stand-in's address it answers as OpenAI's own API.
+pub(crate) const OPENAI: &str = "/openai/v1";
+
+/// The models it lists as OpenAI's: two glave's price list prices, then one it doesn't, which a
+/// glave that keeps credits does not offer.
+const OPENAI_MODELS: [&str; 3] = ["gpt-6.1-terra", "gpt-6-luna", "gpt-try-org-preview"];
+
 /// Starts the stand-in, answering until it is dropped: a chat anywhere, OpenRouter's lists
-/// under [`OPENROUTER`].
+/// under [`OPENROUTER`], OpenAI's under [`OPENAI`].
 pub(crate) fn start() -> Result<FakeHttp, String> {
-    let chat = chat();
     FakeHttp::answering_requests(move |request| {
         let (method, path) = (request.method.as_str(), request.path.as_str());
+        let usage = if path.starts_with(OPENAI) {
+            DIRECT
+        } else {
+            ROUTED
+        };
+        let call = |tool: &str, arguments: &str| calling(tool, arguments, usage);
         let listed = if method == "GET" && path.starts_with(OPENROUTER) {
             super::router::answer(path)
+        } else if method == "GET" && path == format!("{OPENAI}/models") {
+            Some(openai_models())
         } else if method == "POST" && path == format!("{OPENROUTER}/images") {
             Some(super::picture::answer())
         } else if method == "GET" && path.starts_with(SEARCH) {
@@ -143,28 +164,37 @@ pub(crate) fn start() -> Result<FakeHttp, String> {
         match listed {
             Some(listed) => (200, listed.to_string()),
             None if method == "GET" => (404, r#"{"error":{"message":"not found"}}"#.to_owned()),
-            None if told(request, ASK, ASKING_TOOL) => (200, calling(ASKING_TOOL, "{}")),
+            None if told(request, ASK, ASKING_TOOL) => (200, call(ASKING_TOOL, "{}")),
             None if told(request, DRAW, DRAWING_TOOL) => {
                 let drawn = json!({"prompt": "a checkerboard in two greys"}).to_string();
-                (200, calling(DRAWING_TOOL, &drawn))
+                (200, call(DRAWING_TOOL, &drawn))
             }
             None if told(request, REPEAT, SCHEDULING_TOOL) => {
                 let repeat = json!({"action": "create", "name": "Morning check",
                     "prompt": "Check the build and tell me what broke", "cron": "0 8 * * 1-5"});
-                (200, calling(SCHEDULING_TOOL, &repeat.to_string()))
+                (200, call(SCHEDULING_TOOL, &repeat.to_string()))
             }
             None if told(request, MAKE, RUNNING_TOOL) => {
                 let made = json!({"command": making()}).to_string();
-                (200, calling(RUNNING_TOOL, &made))
+                (200, call(RUNNING_TOOL, &made))
             }
             None if told(request, LOOK_UP, SEARCHING_TOOL) => {
                 let asked = json!({"query": "glave release notes"}).to_string();
-                (200, calling(SEARCHING_TOOL, &asked))
+                (200, call(SEARCHING_TOOL, &asked))
             }
-            None => (200, chat.clone()),
+            None => (200, chat(usage)),
         }
     })
     .map_err(|err| format!("could not start the stand-in model: {err}"))
+}
+
+/// OpenAI's list of models, as its own API answers `GET /v1/models`: ids, no prices. Made the
+/// same day, so glave keeps their order.
+fn openai_models() -> serde_json::Value {
+    let listed = OPENAI_MODELS.iter().map(
+        |id| json!({"id": id, "object": "model", "created": 1_800_000_000, "owned_by": "openai"}),
+    );
+    json!({"object": "list", "data": listed.collect::<Vec<_>>()})
 }
 
 /// What every search finds, as Brave's web search answers.
@@ -176,12 +206,12 @@ fn found() -> serde_json::Value {
     }]}})
 }
 
-/// A streamed chat answer, as OpenAI's are, with its usage and what it cost.
-fn chat() -> String {
+/// A streamed chat answer, as OpenAI's are, saying `usage`.
+fn chat(usage: &str) -> String {
     let said = json!({"id": "gen-try-org", "model": MODEL,
         "choices": [{"index": 0, "delta": {"content": SAID}}]});
     let ended = format!(
-        r#"{{"choices":[{{"index":0,"delta":{{}},"finish_reason":"stop"}}],"usage":{{"prompt_tokens":100,"completion_tokens":20,"cost":{COST}}}}}"#
+        r#"{{"choices":[{{"index":0,"delta":{{}},"finish_reason":"stop"}}],"usage":{usage}}}"#
     );
     format!("data: {said}\n\ndata: {ended}\n\ndata: [DONE]\n\n")
 }
@@ -205,14 +235,14 @@ fn told(request: &Received, words: &str, tool: &str) -> bool {
     said && listed("tools").is_some_and(|tools| tools.iter().any(named))
 }
 
-/// A streamed chat answer that calls `tool` with `arguments`, as JSON text.
-fn calling(tool: &str, arguments: &str) -> String {
+/// A streamed chat answer that calls `tool` with `arguments`, as JSON text, saying `usage`.
+fn calling(tool: &str, arguments: &str, usage: &str) -> String {
     let call = json!({"id": "gen-try-org", "model": MODEL, "choices": [{"index": 0, "delta": {
         "tool_calls": [{"index": 0, "id": "call_try_org", "type": "function",
             "function": {"name": tool, "arguments": arguments}}]
     }}]});
     let ended = format!(
-        r#"{{"choices":[{{"index":0,"delta":{{}},"finish_reason":"tool_calls"}}],"usage":{{"prompt_tokens":100,"completion_tokens":20,"cost":{COST}}}}}"#
+        r#"{{"choices":[{{"index":0,"delta":{{}},"finish_reason":"tool_calls"}}],"usage":{usage}}}"#
     );
     format!("data: {call}\n\ndata: {ended}\n\ndata: [DONE]\n\n")
 }
@@ -221,18 +251,34 @@ fn calling(tool: &str, arguments: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_answer_says_its_sentence_and_what_it_cost() {
-        let streamed = chat();
-        let events: Vec<serde_json::Value> = streamed
+    /// The events of a streamed answer.
+    fn events(streamed: &str) -> Vec<serde_json::Value> {
+        streamed
             .split("\n\n")
             .filter_map(|event| event.strip_prefix("data: "))
             .filter(|data| *data != "[DONE]")
             .map(|data| serde_json::from_str(data).unwrap())
-            .collect();
-        assert_eq!(events[0]["choices"][0]["delta"]["content"], SAID);
-        assert_eq!(events[1]["usage"]["cost"], 0.1);
+            .collect()
+    }
+
+    #[test]
+    fn an_answer_says_its_sentence_and_what_it_cost_or_as_a_maker_only_what_it_used() {
+        let streamed = chat(ROUTED);
+        let routed = events(&streamed);
+        assert_eq!(routed[0]["choices"][0]["delta"]["content"], SAID);
+        assert_eq!(routed[1]["usage"]["cost"], 0.1);
         assert!(streamed.ends_with("data: [DONE]\n\n"));
+        let direct = events(&calling(ASKING_TOOL, "{}", DIRECT));
+        assert_eq!(direct[1]["usage"]["prompt_tokens"], 20_000);
+        assert_eq!(direct[1]["usage"].get("cost"), None, "a maker says no cost");
+        let listed = openai_models();
+        let ids: Vec<&str> = listed["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|model| model["id"].as_str())
+            .collect();
+        assert_eq!(ids, OPENAI_MODELS);
     }
 
     fn sent(body: &serde_json::Value) -> Received {
@@ -257,7 +303,7 @@ mod tests {
         assert!(!told_to_ask(&chat(&hello)));
         assert!(!told_to_ask(&chat(&result)));
         assert!(!told_to_ask(&json!({"messages": [ask]})));
-        assert!(calling(ASKING_TOOL, "{}").contains(ASKING_TOOL));
+        assert!(calling(ASKING_TOOL, "{}", ROUTED).contains(ASKING_TOOL));
         let draw = json!({"role": "user", "content": "Draw me a fox"});
         let drawing = json!({"messages": [draw], "tools": [{"function": {"name": DRAWING_TOOL}}]});
         assert!(told(&sent(&drawing), DRAW, DRAWING_TOOL));

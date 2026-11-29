@@ -8,18 +8,69 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use glave_event::{At, Catalog, CatalogModel, ProviderConnected, ProviderKind};
-use glave_ports::{Clock as _, Failure, SystemClock};
+use glave_ports::{Clock as _, Failure, SystemClock, spoken};
 use glave_session::Refreshed;
 use glave_session::protocol::ApiError;
 
 use super::{
-    ModelAccounts, catalog_of, check, endpoint_of, endpoints, images, invalid, provider_failed,
-    refused, service,
+    Lineup, ModelAccounts, catalog_of, check, endpoint_of, endpoints, images, invalid,
+    provider_failed, refused, service,
 };
+use crate::catalogs::Catalogs;
 use crate::model::Model;
 
 /// How old a catalog grows before it is listed again.
 const DAY: Duration = Duration::from_hours(24);
+
+/// How long a server starting with accounts of its own at the makers that have no catalog yet
+/// waits for each one's first listing: a maker's list answers in a second or two, and one that
+/// doesn't within the 20 seconds any listing has (`check.rs`) is left for the next request.
+const FIRST_LISTING: Duration = Duration::from_secs(20);
+
+/// The catalogs `kept` keeps, with those of `lineup`'s own accounts at the makers that have none
+/// yet listed first and kept, as on a fresh store or with a key just set, so the server's first
+/// `model/list` offers their models. All are listed at once, each within [`FIRST_LISTING`], so a
+/// slow or unreachable one holds up none of the others, and one that fails at once, as with no
+/// network, fails at once; those listed are kept, and one that wasn't is listed again when the
+/// server is next asked for its models, as any account is.
+pub(crate) async fn first_listed(lineup: &Lineup, kept: &Catalogs) -> anyhow::Result<Vec<Catalog>> {
+    let catalogs = kept.latest().await?;
+    let now = At::from(SystemClock.now());
+    // Owned here: dropped, it stops whatever is still listing.
+    let mut listing = tokio::task::JoinSet::new();
+    let unlisted =
+        (lineup.makers().iter()).filter(|account| catalog_of(account, &catalogs).is_none());
+    for account in unlisted {
+        // Its own, as the task outlives this borrow of the lineup.
+        let account = account.clone();
+        listing.spawn(async move {
+            tokio::time::timeout(FIRST_LISTING, listed(&account, None, now)).await
+        });
+    }
+    let mut fresh = Vec::new();
+    while let Ok(Some(joined)) = tokio::time::timeout(FIRST_LISTING, listing.join_next()).await {
+        match joined {
+            Ok(Ok(Ok((catalog, _)))) => fresh.push(catalog),
+            Ok(Ok(Err(error))) => {
+                let error = &error.message;
+                tracing::warn!(%error, "could not list the models of a maker's account");
+            }
+            Ok(Err(_)) => {
+                let waited = spoken(FIRST_LISTING);
+                tracing::warn!(
+                    "a maker did not list its models within {waited}: they follow later"
+                );
+            }
+            Err(error) => tracing::warn!(%error, "a maker's listing ended before it answered"),
+        }
+    }
+    if fresh.is_empty() {
+        return Ok(catalogs);
+    }
+    let catalogs = fresh.into_iter().fold(catalogs, with);
+    kept.keep(catalogs.clone()).await?;
+    Ok(catalogs)
+}
 
 /// How long after a refresh that failed, or one under way, the next is tried.
 const RETRY: Duration = Duration::from_hours(1);
@@ -82,7 +133,7 @@ impl ModelAccounts {
     /// whose catalog is a day old or more, or with `all`, every one. Keeps the catalogs when any changed; a service that
     /// cannot be listed keeps its own, and says why.
     pub(super) async fn refresh(&self, all: bool) -> Result<Refreshed, ApiError> {
-        let own = self.lineup().own_account();
+        let own = self.lineup().own_accounts();
         let connected = self.ledger.accounts().await?.providers;
         let accounts: Vec<ProviderConnected> = own.into_iter().chain(connected).collect();
         let kept = self.kept_catalogs().await?;

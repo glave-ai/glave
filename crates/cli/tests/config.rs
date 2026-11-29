@@ -78,6 +78,7 @@ fn policy_explain_names_where_each_setting_came_from() {
     choose(&place, "permissions = \"ask\"\n");
     let output = Command::new(env!("CARGO_BIN_EXE_glave"))
         .args(["policy", "explain", "--no-network"])
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_HOME", &place.home)
         .env("GLAVE_MODEL", "gemma4:12b")

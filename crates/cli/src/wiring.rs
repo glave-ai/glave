@@ -123,6 +123,9 @@ pub(crate) async fn wire(
     let workspace = crate::sandboxing::workspace(&folder, &mut setup, &processes).await?;
     let choices = &setup.choices;
     let configured = crate::providers::endpoint(choices)?;
+    crate::providers::check_stand_ins()?;
+    let environment = crate::providers::environment;
+    crate::providers::check_floor(choices.router_floor.as_ref(), &environment)?;
     let store = store(&setup, &processes).await?;
     let identity = identity::load_or_make(&store).await?;
     let (asked, told) = asked_here(&folder, &setup, &store, identity.person, asking).await?;
@@ -494,7 +497,7 @@ fn credits(choices: &Choices, store: &Data) -> Option<Arc<Credits<DataLog>>> {
 
 /// Lines up the models of `lineup` and of the model accounts `person` connected, which they
 /// may connect here unless an organization sets up the models: on a server people sign in to
-/// with OIDC, unless it is the server's own OpenRouter, whose catalog is kept the same way.
+/// with OIDC, unless the server has accounts of its own, whose catalogs are kept the same way.
 /// Their calls, and the searches of `search`, are charged to `credits`, where the server keeps
 /// them.
 async fn line_up(
@@ -508,18 +511,19 @@ async fn line_up(
     ),
     search: Option<WebSearch>,
 ) -> anyhow::Result<Lined> {
-    let no_ledgers = !args.issuers.is_empty() && lineup.own_account().is_none();
+    let no_ledgers = !args.issuers.is_empty() && lineup.own_accounts().is_empty();
     let ledgers = if no_ledgers {
         None
     } else {
-        crate::providers::check_stand_in()?;
         let accounts = crate::accounts::open(store, person).await?;
         Some((accounts, Catalogs::open(store, person).await?))
     };
+    // The server's own accounts at the makers offer nothing until listed: listed now, before
+    // anyone asks, where they never were.
     let (accounts, catalogs) = match &ledgers {
         Some((accounts, catalogs)) => (
             accounts.accounts().await?.providers,
-            catalogs.latest().await?,
+            crate::providers::first_listed(&lineup, catalogs).await?,
         ),
         None => (Vec::new(), Vec::new()),
     };

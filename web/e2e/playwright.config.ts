@@ -96,14 +96,21 @@ function lifeline(): string {
 }
 
 /**
- * What each glave the run starts is handed: the run's lifeline, and a search key with, in place
- * of the search service, an address nothing listens on (the discard port), so web search is on
- * and no test reaches the service.
+ * What each glave the run starts is handed: the run's lifeline, a search key with, in place of
+ * the search service, an address nothing listens on (the discard port), so web search is on and
+ * no test reaches the service, and no key of the server's own at any maker nor a stand-in for
+ * one (a variable left empty is unset), so none reaches a maker whatever the shell holds.
  */
 const tied = {
   GLAVE_LIFELINE: lifeline(),
   GLAVE_SEARCH_KEY: 'e2e-search-key',
   GLAVE_SEARCH_URL: 'http://127.0.0.1:9/res/v1/web/search',
+  GLAVE_ANTHROPIC_KEY: '',
+  GLAVE_OPENAI_KEY: '',
+  GLAVE_DEEPINFRA_KEY: '',
+  GLAVE_ANTHROPIC_URL: '',
+  GLAVE_OPENAI_URL: '',
+  GLAVE_DEEPINFRA_URL: '',
 };
 
 /**

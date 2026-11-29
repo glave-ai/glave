@@ -30,6 +30,7 @@ fn project(name: &str) -> Place {
 fn run(place: &Place, server: &FakeServer, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_glave"))
         .args(args)
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("HOME", &place.home)
         .env("GLAVE_BASE_URL", server.url())

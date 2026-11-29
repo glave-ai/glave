@@ -5,8 +5,8 @@
 //! that port, with a key file there and nothing of the person's own glave: not their
 //! `GLAVE_HOME`, `~/.glave`, the keychain, or any `GLAVE_` setting of theirs. Its model is a
 //! stand-in on this computer (`model.rs`) that answers every chat and says what each answer
-//! cost, and stands in for OpenRouter for an account connected with any key, and it has one
-//! service, glave's MCP test server, whose tool the stand-in calls when told to "ask me
+//! cost, and stands in for OpenRouter and for OpenAI for an account connected with any key, and
+//! it has one service, glave's MCP test server, whose tool the stand-in calls when told to "ask me
 //! something", to try what a service asks the person; told to "draw me" something, with an
 //! OpenRouter account connected, it makes an image through glave's image tool, the stand-in's
 //! picture coming back as OpenRouter's image API would send it, kept in the person's Library
@@ -15,9 +15,10 @@
 //! to "make me" something, it makes a spreadsheet with `glave doc` and a PDF, files it made to
 //! open and download; with
 //! `--credits`,
-//! it is the server's own OpenRouter, as on Glave Cloud, with no account to connect, and
-//! every organization pays for it from credits whoever runs the glave adds (`specs/gateway.md`,
-//! "Credits"). Its organization starts with people in it, an Admin and a Member with names, who
+//! it is the server's own OpenRouter, as on Glave Cloud, and its own account at OpenAI, as Glave
+//! Cloud going direct (but with `--floor`, which refuses every service that isn't a router),
+//! with no account to connect, and every organization pays for them from credits whoever runs
+//! the glave adds (`specs/gateway.md`, "Credits"). Its organization starts with people in it, an Admin and a Member with names, who
 //! joined by invites, and an invite waiting (`seed.rs`), so its Admin has something to show at
 //! once; xtask prints a sign-up link its owner made, to try one's own personal space while
 //! sign-up is closed. Once the server is ready, xtask opens it in the person's browser, signed
@@ -189,6 +190,7 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
             .map(|(taking, _)| mailbox::start(taking))
             .transpose()?;
         let router = format!("{}{}", model.url, model::OPENROUTER);
+        let openai = format!("{}{}", model.url, model::OPENAI);
         let mut command = Program::new(&glave);
         command
             .args(["serve", "--http", "127.0.0.1:0"])
@@ -202,6 +204,7 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
             )
             .env("GLAVE_HOME", &home)
             .env("GLAVE_OPENROUTER_URL", &router)
+            .env("GLAVE_OPENAI_URL", &openai)
             // Web search on, through the stand-in's own search: no key of anyone's, no cost.
             .env("GLAVE_SEARCH_KEY", "try-org")
             .env(
@@ -218,6 +221,11 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
                 .env("GLAVE_PROVIDER", "openrouter")
                 .env("GLAVE_API_KEY", "stand-in")
                 .env("GLAVE_MODEL", model::PRICED_MODEL);
+            // And going direct: its own account at a maker. A floor refuses every service
+            // that isn't a router, so a server with one has none.
+            if !chosen.floor {
+                command.env("GLAVE_OPENAI_KEY", "stand-in");
+            }
         } else {
             command
                 .env("GLAVE_BASE_URL", format!("{}/v1", model.url))
@@ -227,7 +235,7 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
             .spawn(&mut command)
             .await
             .map_err(|err| failed(&err))?;
-        say_what_it_is(folder, &home, credits);
+        say_what_it_is(folder, &home, chosen);
         if chosen.signup {
             eprintln!("{SIGNING_UP}");
         }
@@ -251,15 +259,28 @@ fn serve(root: &Path, folder: &Path, chosen: &Chosen) -> Result<(), String> {
 }
 
 /// Tells the person at the terminal what they are running, in `folder` with glave's folder at
-/// `home`, and how to try it.
-fn say_what_it_is(folder: &Path, home: &Path, credits: bool) {
-    let router_said = if credits {
-        "xtask: its models are the server's own OpenRouter, as on Glave Cloud, with no \
-         account to connect: the stand-in serves sample models from sample providers, so \
-         choose who serves one in the model picker"
-    } else {
-        "xtask: to try choosing who serves a model, connect OpenRouter with any key: the \
-         stand-in serves sample models from sample providers"
+/// `home`, as they `chose`, and how to try it.
+fn say_what_it_is(folder: &Path, home: &Path, chosen: &Chosen) {
+    let credits = chosen.credits;
+    let router_said = match (credits, chosen.floor) {
+        (true, false) => {
+            "xtask: its models are the server's own OpenRouter and its own account at OpenAI, \
+             as on Glave Cloud going direct, with no account to connect: the stand-in serves \
+             sample models from sample providers through OpenRouter, so choose who serves one \
+             in the model picker, and GPT-6.1 Terra and GPT-6 Luna as OpenAI, at the prices of \
+             glave's own list; GPT-6.1 Terra shows once, tried at OpenAI first, and a third \
+             OpenAI model, which the list has no price for, is not offered"
+        }
+        (true, true) => {
+            "xtask: its models are the server's own OpenRouter, as on Glave Cloud, with no \
+             account to connect: the stand-in serves sample models from sample providers, so \
+             choose who serves one in the model picker"
+        }
+        (false, _) => {
+            "xtask: to try choosing who serves a model, connect OpenRouter with any key: the \
+             stand-in serves sample models from sample providers; to try a maker's own \
+             account, connect OpenAI with any key: its answers are priced by glave's own list"
+        }
     };
     eprintln!(
         "xtask: a throwaway glave for people who share this computer, in {}\n\

@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use glave_ports::testing::Running;
 use glave_provider_openai::fake::FakeServer;
 
-use crate::support::{Lifeline, Place, SEARCH_STAND_IN};
+use crate::support::{Lifeline, NO_MAKERS, Place, SEARCH_STAND_IN};
 
 /// `glave serve --http` for `place` with `args`, talking only to `server`, stopped when
 /// dropped, and the address it serves on, once it answers on its socket too.
@@ -54,6 +54,7 @@ pub(crate) fn serve_http_at(
         .env(Lifeline::VARIABLE, &place.lifeline.path)
         .env(SEARCH_STAND_IN.0, SEARCH_STAND_IN.1)
         .env_remove("GLAVE_SEARCH_KEY")
+        .envs(NO_MAKERS)
         .current_dir(&place.project)
         .env("GLAVE_BASE_URL", url)
         .env("GLAVE_HOME", &place.home)

@@ -71,6 +71,16 @@ fn a_glave_that_keeps_no_credits_says_so_and_charges_nothing() {
     assert!(turn.status.success(), "{}", text(&turn));
 }
 
+/// `glave` at the terminal, a client of the person's server in `place`: whether it succeeded,
+/// and what it said. Its own model, which it never asks, answers nothing.
+pub(crate) fn at_the_terminal(place: &Place) -> impl Fn(&[&str]) -> (bool, String) + '_ {
+    let dummy = FakeServer::start(Vec::new()).unwrap();
+    move |words| {
+        let output = glave(place, &dummy, words, "");
+        (output.status.success(), text(&output))
+    }
+}
+
 /// The model a server's own OpenRouter serves, and another it offers beside it.
 const OWN_MODEL: &str = "vendor/own";
 
@@ -188,11 +198,7 @@ fn a_servers_own_openrouter_shows_who_serves_its_models_and_charges_credits() {
     assert_eq!(hidden, [false, true], "{entry}");
 
     // With nothing added its calls are refused; with credits, charged what the model said.
-    let dummy = FakeServer::start(Vec::new()).unwrap();
-    let run = |words: &[&str]| {
-        let output = glave(&place, &dummy, words, "");
-        (output.status.success(), text(&output))
-    };
+    let run = at_the_terminal(&place);
     let (sent, said) = run(&["--model", OWN_MODEL, "hello"]);
     assert!(!sent && said.contains("your balance is used up"), "{said}");
     let (added, said) = run(&["credits", "add", "1", "--reference", "order-1"]);
@@ -259,11 +265,7 @@ fn a_person_s_filters_can_t_reach_a_provider_outside_the_server_s_floor() {
         "{entry}"
     );
 
-    let dummy = FakeServer::start(Vec::new()).unwrap();
-    let run = |words: &[&str]| {
-        let output = glave(&place, &dummy, words, "");
-        (output.status.success(), text(&output))
-    };
+    let run = at_the_terminal(&place);
     let (added, said) = run(&["credits", "add", "1", "--reference", "order-1"]);
     assert!(added, "{said}");
 

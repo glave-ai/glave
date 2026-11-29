@@ -161,6 +161,8 @@ pub(crate) async fn explain(args: &Args) -> anyhow::Result<ExitCode> {
         .map(|model| model.value.clone());
     let provider = match (model, &loaded.choices.provider) {
         (Some(_), Some(cloud)) => Some(cloud.value.name().to_owned()),
+        // A maker's, which serves it only once its catalog is listed.
+        (Some(_), None) if crate::providers::among_makers(&loaded.choices) => None,
         (Some(model), None) => Some(config::endpoint(Some(model), None)?.provider.provider),
         (None, _) => None,
     };
