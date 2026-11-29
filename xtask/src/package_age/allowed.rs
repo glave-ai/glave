@@ -42,24 +42,6 @@ pub(super) struct Entry {
 pub(super) const ALLOWED: &[Entry] = &[
     Entry {
         registry: Registry::Crates,
-        name: "url",
-        version: "2.5.9",
-        published: "2026-11-20T23:03:07.148548Z",
-        why: "RUSTSEC-2026-0592 (Url::origin() recurses once per nested `blob:` prefix, so \
-              one long URL overflows the stack and aborts the process), fixed first in 2.5.9: \
-              a security fix that can't wait, and cargo deny fails on every branch until it \
-              comes in",
-    },
-    Entry {
-        registry: Registry::Crates,
-        name: "form_urlencoded",
-        version: "1.2.3",
-        published: "2026-11-20T23:02:49.484853Z",
-        why: "url 2.5.9, the fix for RUSTSEC-2026-0592, requires form_urlencoded ^1.2.3, \
-              published with it: the advisory's fix can't come in without it",
-    },
-    Entry {
-        registry: Registry::Crates,
         name: "kube-client",
         version: "4.2.1",
         published: "2026-11-24T21:55:53.527117Z",
