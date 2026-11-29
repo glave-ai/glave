@@ -127,6 +127,34 @@ mod over_http {
         Reply::Status(200, answer.to_string())
     }
 
+    /// `asked` as an edit of one image, sent in with it.
+    fn editing(mut asked: ModelRequest) -> ModelRequest {
+        let image = BlobRef {
+            sha256: glave_ports::digest(b"png"),
+            bytes: 3,
+            media_type: "image/png".into(),
+        };
+        asked.purpose = glave_ports::Purpose::ImageEdit;
+        asked.messages = vec![Message::User {
+            parts: vec![
+                Part::Text {
+                    text: "Make the sky purple.".into(),
+                },
+                Part::File {
+                    blob: image.clone(),
+                    name: None,
+                    resized: None,
+                },
+            ],
+        }];
+        asked.files = vec![InlineFile {
+            sha256: image.sha256,
+            media_type: image.media_type,
+            data: "cG5n".into(),
+        }];
+        asked
+    }
+
     #[test]
     fn openai_s_own_images_api_makes_and_edits_saying_the_images_read_apart_and_no_cost() {
         let refused = json!({"error": {
@@ -165,29 +193,7 @@ mod over_http {
         assert_eq!(made.completion.cost, None, "the list prices it");
 
         // An edit sends its image in, transparent as a PNG, through the edits endpoint.
-        let image = BlobRef {
-            sha256: glave_ports::digest(b"png"),
-            bytes: 3,
-            media_type: "image/png".into(),
-        };
-        asked.purpose = glave_ports::Purpose::ImageEdit;
-        asked.messages = vec![Message::User {
-            parts: vec![
-                Part::Text {
-                    text: "Make the sky purple.".into(),
-                },
-                Part::File {
-                    blob: image.clone(),
-                    name: None,
-                    resized: None,
-                },
-            ],
-        }];
-        asked.files = vec![InlineFile {
-            sha256: image.sha256,
-            media_type: image.media_type,
-            data: "cG5n".into(),
-        }];
+        let asked = editing(asked);
         let clear = glave_ports::MediaAsk {
             aspect_ratio: Some("auto".into()),
             transparent: true,
