@@ -9,13 +9,18 @@ use glave_event::{Catalog, CatalogModel, Precision, ProviderKind, Reasoning};
 use glave_gateway::{Capabilities, Price, Target};
 use glave_session::protocol::{EndpointInfo, ModelInfo};
 
-/// The order a model's services are tried in: the maker's own API, then an aggregator, then
-/// any other server. Cloud contracts come first of all, as the settings' model.
-pub(super) fn rank(kind: ProviderKind) -> u8 {
-    match kind {
-        ProviderKind::Openai | ProviderKind::Anthropic => 0,
-        ProviderKind::Openrouter => 1,
-        ProviderKind::Compatible => 2,
+use super::services;
+
+/// The order a model's services are tried in, by the account's `kind` and `url`: the maker's
+/// own API (Anthropic's, OpenAI's, the Gemini API), then an aggregator, then any other server,
+/// DeepInfra's among them. Cloud contracts come first of all, as the settings' model.
+pub(super) fn rank(kind: ProviderKind, url: Option<&str>) -> u8 {
+    if services::own_models(kind, url) {
+        0
+    } else if kind == ProviderKind::Openrouter {
+        1
+    } else {
+        2
     }
 }
 

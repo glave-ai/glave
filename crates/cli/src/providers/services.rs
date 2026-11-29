@@ -1,5 +1,5 @@
 //! The services glave knows the API of (`specs/gateway.md`, "Prices"): OpenRouter, and the
-//! makers a server may hold accounts of its own at, Anthropic, OpenAI, DeepInfra and Google, each
+//! makers a server may hold accounts of its own at, Anthropic, OpenAI, Google and DeepInfra, each
 //! read and offered as a person's account is, from its key in the server's environment alone. Each
 //! may be stood in for by a server on this computer, for tests and for trying glave by hand
 //! (`cargo xtask try-org`), never by one elsewhere, since the keys for that service go to it.
@@ -22,13 +22,27 @@ pub(super) struct Service {
     key: Option<&'static str>,
     /// The variable that names a stand-in on this computer in its place.
     stand_in: &'static str,
-    /// What its list of models puts before each id, which its requests and glave's price list
-    /// leave off: the Gemini API lists `models/gemini-4-hydrogen` and is asked for
-    /// `gemini-4-hydrogen`.
-    listing_prefix: &'static str,
+    /// How its list of models reads.
+    listing: Listing,
+    /// Whether the models it serves are its own, so a model it serves is tried there before an
+    /// aggregator (`describe::rank`): a maker's API, not a host of others' models.
+    own_models: bool,
 }
 
-/// Every service glave knows, the makers in the order a server's own accounts are read.
+/// How a service's list of models (`GET /models`) reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Listing {
+    /// As OpenAI's does: each model by the id its requests take, saying what it does, if at
+    /// all, beside it.
+    Plain,
+    /// As the Gemini API's does: each id after `models/`, which its requests and glave's price
+    /// list leave off (`models/gemini-4-hydrogen` is asked for as `gemini-4-hydrogen`), and
+    /// nothing said of what a model does but its name.
+    Gemini,
+}
+
+/// Every service glave knows, the makers in the order a server's own accounts are read: those
+/// whose models are their own first, as they are tried (`describe::rank`).
 const SERVICES: [Service; 5] = [
     Service {
         kind: ProviderKind::Openrouter,
@@ -37,7 +51,8 @@ const SERVICES: [Service; 5] = [
         // The server's own OpenRouter is `GLAVE_BASE_URL`'s, with `GLAVE_API_KEY`.
         key: None,
         stand_in: "GLAVE_OPENROUTER_URL",
-        listing_prefix: "",
+        listing: Listing::Plain,
+        own_models: false,
     },
     Service {
         kind: ProviderKind::Anthropic,
@@ -45,7 +60,8 @@ const SERVICES: [Service; 5] = [
         name: "anthropic",
         key: Some("GLAVE_ANTHROPIC_KEY"),
         stand_in: "GLAVE_ANTHROPIC_URL",
-        listing_prefix: "",
+        listing: Listing::Plain,
+        own_models: true,
     },
     Service {
         kind: ProviderKind::Openai,
@@ -53,15 +69,8 @@ const SERVICES: [Service; 5] = [
         name: "openai",
         key: Some("GLAVE_OPENAI_KEY"),
         stand_in: "GLAVE_OPENAI_URL",
-        listing_prefix: "",
-    },
-    Service {
-        kind: ProviderKind::Compatible,
-        api: "https://api.deepinfra.com/v1/openai",
-        name: "api.deepinfra.com",
-        key: Some("GLAVE_DEEPINFRA_KEY"),
-        stand_in: "GLAVE_DEEPINFRA_URL",
-        listing_prefix: "",
+        listing: Listing::Plain,
+        own_models: true,
     },
     Service {
         kind: ProviderKind::Compatible,
@@ -69,7 +78,18 @@ const SERVICES: [Service; 5] = [
         name: "generativelanguage.googleapis.com",
         key: Some("GLAVE_GOOGLE_KEY"),
         stand_in: "GLAVE_GOOGLE_URL",
-        listing_prefix: "models/",
+        listing: Listing::Gemini,
+        own_models: true,
+    },
+    Service {
+        kind: ProviderKind::Compatible,
+        api: "https://api.deepinfra.com/v1/openai",
+        name: "api.deepinfra.com",
+        key: Some("GLAVE_DEEPINFRA_KEY"),
+        stand_in: "GLAVE_DEEPINFRA_URL",
+        listing: Listing::Plain,
+        // It hosts others' models.
+        own_models: false,
     },
 ];
 
@@ -83,10 +103,16 @@ pub(super) fn known(kind: ProviderKind, url: Option<&str>) -> Option<&'static Se
     })
 }
 
-/// What the list of models of the service at `kind` and `url` puts before each id, which its
-/// requests and glave's price list leave off: nothing, but at the Gemini API.
-pub(super) fn listing_prefix(kind: ProviderKind, url: Option<&str>) -> &'static str {
-    known(kind, url).map_or("", |service| service.listing_prefix)
+/// How the list of models of the service at `kind` and `url` reads: as OpenAI's, but at the
+/// Gemini API.
+pub(super) fn listing(kind: ProviderKind, url: Option<&str>) -> Listing {
+    known(kind, url).map_or(Listing::Plain, |service| service.listing)
+}
+
+/// Whether the models the service at `kind` and `url` serves are its own: Anthropic's,
+/// OpenAI's and the Gemini API's are; OpenRouter, DeepInfra and any other server's are not.
+pub(super) fn own_models(kind: ProviderKind, url: Option<&str>) -> bool {
+    known(kind, url).is_some_and(|service| service.own_models)
 }
 
 /// What a variable of the server's own environment holds; tests pass their own instead.
@@ -267,12 +293,17 @@ mod tests {
         let google = "https://generativelanguage.googleapis.com/v1beta/openai";
         assert_eq!(known_at(google), Some("generativelanguage.googleapis.com"));
         assert_eq!(known_at("http://localhost:11434/v1"), None);
-        // Only the Gemini API's list puts anything before its ids.
-        let prefix = |url| listing_prefix(ProviderKind::Compatible, Some(url));
-        assert_eq!(prefix(google), "models/");
-        assert_eq!(prefix(deepinfra), "");
-        assert_eq!(prefix("http://localhost:8000/v1"), "");
-        assert_eq!(listing_prefix(ProviderKind::Openai, None), "");
+        // Only the Gemini API's list reads its own way.
+        let listed = |url| listing(ProviderKind::Compatible, Some(url));
+        assert_eq!(listed(google), Listing::Gemini);
+        assert_eq!(listed(deepinfra), Listing::Plain);
+        assert_eq!(listed("http://localhost:8000/v1"), Listing::Plain);
+        assert_eq!(listing(ProviderKind::Openai, None), Listing::Plain);
+        // The makers' own APIs serve their own models; a host and a router serve others'.
+        let own = |url| own_models(ProviderKind::Compatible, Some(url));
+        assert!(own(google) && !own(deepinfra) && !own("http://localhost:8000/v1"));
+        assert!(own_models(ProviderKind::Anthropic, None));
+        assert!(!own_models(ProviderKind::Openrouter, None));
         assert_eq!(known(ProviderKind::Compatible, None).map(|s| s.name), None);
         assert_eq!(
             known(ProviderKind::Anthropic, None).map(|s| s.name),
@@ -304,8 +335,8 @@ mod tests {
             [
                 (ProviderKind::Anthropic, None),
                 (ProviderKind::Openai, None),
-                (ProviderKind::Compatible, deepinfra),
                 (ProviderKind::Compatible, google),
+                (ProviderKind::Compatible, deepinfra),
             ]
         );
         let blank = |name: &str| (name == "GLAVE_ANTHROPIC_KEY").then(|| "  ".to_owned());

@@ -12,7 +12,7 @@ use glave_ports::ProviderError;
 use serde_json::Value;
 
 use super::card::modalities;
-use super::services::listing_prefix;
+use super::services::{self, Listing};
 use crate::config::Endpoint;
 use crate::model::Model;
 
@@ -25,12 +25,17 @@ const MOST: usize = 1_000;
 /// The longest model id kept, in bytes, as the harness allows.
 const LONGEST_ID: usize = 255;
 
+/// What the Gemini API's list puts before each id ([`Listing::Gemini`]).
+const GEMINI_PREFIX: &str = "models/";
+
 /// Words in the ids of models that do not chat: speech, images, embeddings and the like. Only
-/// for a listing that says nothing of what a model gives out, as OpenAI's own `/models` and
-/// Ollama's: where a listing says (`language`), it is surer than a name, which can mislead.
+/// for a listing that says nothing of what a model gives out, as OpenAI's own `/models`, the
+/// Gemini API's and Ollama's: where a listing says (`language`), it is surer than a name, which
+/// can mislead. Google's image models are its Nano Bananas.
 const NOT_CHAT: &[&str] = &[
     "audio",
     "babbage",
+    "banana",
     "dall-e",
     "davinci",
     "embed",
@@ -78,15 +83,20 @@ pub(super) fn offered(kind: ProviderKind, url: Option<&str>, listing: &Value) ->
     let Some(data) = listing.get("data").and_then(Value::as_array) else {
         return Vec::new();
     };
-    let prefix = listing_prefix(kind, url);
+    let reads = services::listing(kind, url);
     let mut listed: Vec<(i64, &str, &Value)> = data
         .iter()
         .filter_map(|model| {
             let id = model.get("id")?.as_str()?.trim();
-            let id = id.strip_prefix(prefix).unwrap_or(id);
+            let id = match reads {
+                Listing::Gemini => id.strip_prefix(GEMINI_PREFIX).unwrap_or(id),
+                Listing::Plain => id,
+            };
             let printable = !id.chars().any(|c| c.is_control() || c.is_whitespace());
-            let usable =
-                !id.is_empty() && id.len() <= LONGEST_ID && printable && chats(kind, id, model);
+            let usable = !id.is_empty()
+                && id.len() <= LONGEST_ID
+                && printable
+                && chats(kind, reads, id, model);
             usable.then(|| (created(model), id, model))
         })
         .collect();
@@ -104,25 +114,30 @@ pub(super) fn offered(kind: ProviderKind, url: Option<&str>, listing: &Value) ->
     models
 }
 
-/// Whether glave can talk with `id` at `kind`, as far as the listing tells: a language model
-/// (`language`), which at OpenRouter must say it takes tools, and at OpenAI is one of its chat
-/// models by its name's beginning.
-fn chats(kind: ProviderKind, id: &str, model: &Value) -> bool {
+/// Whether glave can talk with `id` at `kind`, whose list reads as `reads`, as far as the
+/// listing tells: a language model (`language`), which at OpenRouter must say it takes tools,
+/// at OpenAI is one of its chat models by its name's beginning, and at the Gemini API is a
+/// Gemini by its name too (not Veo, Imagen or Gemma), other than one for the live API alone,
+/// which chat completions don't serve.
+fn chats(kind: ProviderKind, reads: Listing, id: &str, model: &Value) -> bool {
     let lower = id.to_ascii_lowercase();
     if !language(&lower, model) {
         return false;
     }
-    match kind {
-        ProviderKind::Openai => {
+    match (kind, reads) {
+        (ProviderKind::Openai, _) => {
             let reasoning =
                 lower.starts_with('o') && lower.chars().nth(1).is_some_and(|c| c.is_ascii_digit());
             lower.starts_with("gpt-") || lower.starts_with("chatgpt-") || reasoning
         }
-        ProviderKind::Openrouter => model
+        (ProviderKind::Openrouter, _) => model
             .get("supported_parameters")
             .and_then(Value::as_array)
             .is_some_and(|parameters| parameters.iter().any(|p| p == "tools")),
-        ProviderKind::Anthropic | ProviderKind::Compatible => true,
+        (_, Listing::Gemini) => {
+            lower.starts_with("gemini-") && !lower.split('-').any(|word| word == "live")
+        }
+        (ProviderKind::Anthropic | ProviderKind::Compatible, Listing::Plain) => true,
     }
 }
 
@@ -259,13 +274,22 @@ mod tests {
     }
 
     #[test]
-    fn the_gemini_api_s_models_are_offered_by_the_ids_its_requests_take() {
-        // As Google's own cookbook printed its list (google-gemini/cookbook, 2025-02-25).
+    fn the_gemini_api_offers_its_chat_models_by_the_ids_its_requests_take() {
+        // Each id after `models/`, as Google's own cookbook printed its list
+        // (google-gemini/cookbook, 2025-02-25), and nothing said of what a model does.
+        let model = |id: &str| json!({"id": id, "object": "model", "owned_by": "google"});
         let listing = json!({"object": "list", "data": [
-            {"id": "models/gemini-4-hydrogen", "object": "model", "owned_by": "google"},
-            {"id": "models/text-embedding-004", "object": "model", "owned_by": "google"},
-            {"id": "gemini-4-neon", "object": "model", "owned_by": "google"},
-            {"id": "models/gemini-4-neon", "object": "model", "owned_by": "google"},
+            model("models/gemini-4-hydrogen"),
+            // Video, answers from passages, images, a Nano Banana, the live API alone, and
+            // embeddings: none chats.
+            model("models/veo-3.1-generate-preview"),
+            model("models/aqa"),
+            model("models/imagen-4.0-generate-001"),
+            model("models/gemini-nano-banana-2.1"),
+            model("models/gemini-2.5-flash-live-preview"),
+            model("models/gemini-embedding-001"),
+            model("gemini-4-neon"),
+            model("models/gemini-4-neon"),
         ]});
         let at = |url, listing: &Value| -> Vec<String> {
             let offered = offered(ProviderKind::Compatible, Some(url), listing);

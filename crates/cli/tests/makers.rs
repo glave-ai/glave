@@ -35,11 +35,12 @@ const HYDROGEN: i64 = 100 * 1_500 + 10 * 7_500;
 
 /// The Gemini API's list of models, as its OpenAI-compatible `GET /models` answers: each id after
 /// `models/`, as Google's own cookbook printed it; one glave's price list prices, one it doesn't,
-/// and one that doesn't chat.
+/// an image model it prices too, and one that doesn't chat.
 fn gemini_models() -> chat::Reply {
     let listed = json!({"object": "list", "data": [
         {"id": "models/gemini-4-hydrogen", "object": "model", "owned_by": "google"},
         {"id": "models/gemini-unpriced-9", "object": "model", "owned_by": "google"},
+        {"id": "models/gemini-nano-banana-2.1", "object": "model", "owned_by": "google"},
         {"id": "models/text-embedding-004", "object": "model", "owned_by": "google"},
     ]});
     chat::Reply::Status(200, listed.to_string())
@@ -200,7 +201,8 @@ fn google_is_offered_asked_and_charged_by_the_ids_its_list_names_after_models() 
     let (_served, url, _) = serve_http_at(&place, "http://127.0.0.1:9/v1", &[], &env);
     let api = Api::new(&place, &url);
 
-    // Its key alone is the account: the one model the list prices, by the id its requests take.
+    // Its key alone is the account: the one chat model the list prices, by the id its requests
+    // take, and never the image model the list prices too.
     assert_eq!(offered(&api), ["gemini-4-hydrogen"]);
     let listed = api.call("model/list", json!({}));
     let services = &listed["result"]["models"][0]["providers"];

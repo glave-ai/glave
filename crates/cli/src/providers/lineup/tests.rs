@@ -149,10 +149,10 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
             "claude-unpriced-9",
             "gpt-unpriced-9",
             "gpt-6-luna",
-            "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-            "acme/unpriced",
             "gemini-4-hydrogen",
             "gemini-unpriced-9",
+            "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "acme/unpriced",
         ],
         "where no credits are kept, every model, priced or not"
     );
@@ -162,8 +162,8 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
         [
             "claude-sonnet-5-5",
             "gpt-6-luna",
-            "deepseek-ai/DeepSeek-V4.1-Flash-1017",
             "gemini-4-hydrogen",
+            "deepseek-ai/DeepSeek-V4.1-Flash-1017",
         ],
         "where credits are kept, those the price list prices"
     );
@@ -197,26 +197,64 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
 fn a_model_a_maker_and_the_server_s_openrouter_both_serve_is_tried_at_the_maker_first() {
     let mut both = lineup(OPENROUTER, "openrouter", "vendor/main");
     both.credits = true;
-    both.makers = services::makers(&|name| (name == "GLAVE_OPENAI_KEY").then(any_secret));
-    let catalogs = [
-        catalog(
-            ProviderKind::Openrouter,
-            None,
-            &["vendor/main", "openai/gpt-6-luna"],
-            true,
-        ),
-        catalog(ProviderKind::Openai, None, &["gpt-6-luna"], false),
+    let keys = [
+        "GLAVE_OPENAI_KEY",
+        "GLAVE_DEEPINFRA_KEY",
+        "GLAVE_GOOGLE_KEY",
     ];
-    assert_eq!(offered(&both, &catalogs), ["vendor/main", "gpt-6-luna"]);
+    both.makers = services::makers(&|name| keys.contains(&name).then(any_secret));
+    let routed = [
+        "vendor/main",
+        "openai/gpt-6-luna",
+        "google/gemini-4-hydrogen",
+        "z-ai/glm-5.3",
+    ];
+    let catalogs = [
+        catalog(ProviderKind::Openrouter, None, &routed, true),
+        catalog(ProviderKind::Openai, None, &["gpt-6-luna"], false),
+        catalog(
+            ProviderKind::Compatible,
+            Some(DEEPINFRA),
+            &["zai-org/GLM-5.3"],
+            false,
+        ),
+        catalog(
+            ProviderKind::Compatible,
+            Some(GOOGLE),
+            &["gemini-4-hydrogen"],
+            false,
+        ),
+    ];
     let gateway = both.build(&[], &catalogs).unwrap().gateway.unwrap();
     let main = gateway.routes().targets(Purpose::Main);
     assert_eq!(
         main[0].name, "openrouter/vendor/main",
         "the settings' model first"
     );
-    let luna = gateway.routes().for_model(Purpose::Main, "gpt-6-luna");
-    let names: Vec<&str> = luna.iter().map(|target| target.name.as_str()).collect();
-    assert_eq!(names, ["openai/gpt-6-luna", "openrouter/openai/gpt-6-luna"]);
+    let tried = |model: &str| -> Vec<String> {
+        let targets = gateway.routes().for_model(Purpose::Main, model);
+        targets.iter().map(|target| target.name.clone()).collect()
+    };
+    // A maker's own API before the router, OpenAI's and Google's alike; the router before
+    // DeepInfra, which hosts others' models.
+    assert_eq!(
+        tried("gpt-6-luna"),
+        ["openai/gpt-6-luna", "openrouter/openai/gpt-6-luna"]
+    );
+    assert_eq!(
+        tried("gemini-4-hydrogen"),
+        [
+            "generativelanguage.googleapis.com/gemini-4-hydrogen",
+            "openrouter/google/gemini-4-hydrogen"
+        ]
+    );
+    assert_eq!(
+        tried("z-ai/glm-5.3"),
+        [
+            "openrouter/z-ai/glm-5.3",
+            "api.deepinfra.com/zai-org/GLM-5.3"
+        ]
+    );
 }
 
 /// The makers' catalogs as they list them: Anthropic's two Claude models, OpenAI's two GPT.
@@ -323,6 +361,27 @@ fn the_model_the_settings_choose_is_the_default_at_the_server_s_account_that_ser
         7,
         "GLAVE_IDLE_TIMEOUT"
     );
+}
+
+#[test]
+fn a_gemini_the_settings_choose_is_the_default_at_the_server_s_google_account() {
+    let mut hydrogen = choosing("gemini-4-hydrogen");
+    hydrogen.makers = services::makers(&|name| (name == "GLAVE_GOOGLE_KEY").then(any_secret));
+    let google = [catalog(
+        ProviderKind::Compatible,
+        Some(GOOGLE),
+        &["gemini-4-neon", "gemini-4-hydrogen"],
+        false,
+    )];
+    let built = hydrogen.build(&[], &google).unwrap();
+    let default = Some((
+        "gemini-4-hydrogen".to_owned(),
+        "generativelanguage.googleapis.com".to_owned(),
+    ));
+    assert_eq!(built.models.default, default, "never Ollama's, nor Neon");
+    let endpoint = built.endpoint.unwrap();
+    assert_eq!(endpoint.key_from, "GLAVE_GOOGLE_KEY");
+    assert_eq!(endpoint.model, "gemini-4-hydrogen");
 }
 
 #[test]
