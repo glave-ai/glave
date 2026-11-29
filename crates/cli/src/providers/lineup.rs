@@ -176,7 +176,8 @@ impl Lineup {
         let prices = self.prices()?;
         let Gathered {
             mut targets,
-            media,
+            own_images,
+            routed_images,
             about,
             first,
         } = self.gathered(accounts, catalogs, &prices)?;
@@ -203,6 +204,7 @@ impl Lineup {
             targets.into_iter().map(|(_, target)| target).collect(),
             &allowed,
         )?;
+        let media = super::media::routes(own_images, routed_images, &self.constraints);
         for (purpose, targets) in media {
             gateway = gateway.with_route(purpose, targets)?;
         }

@@ -1,4 +1,4 @@
-use glave_event::{At, Nanos, TokenPrice};
+use glave_event::{At, Nanos, Secret, TokenPrice};
 use glave_ports::Purpose;
 use glave_ports::testing::{any_secret, fake_secret};
 
@@ -375,4 +375,51 @@ fn a_dashed_date_a_maker_lists_serves_the_model_the_settings_name_without_it() {
     )];
     let luna = Some(("gpt-6-luna-2026-11-01".to_owned(), "openai".to_owned()));
     assert_eq!(default_of(&choosing("gpt-6-luna"), &dashed), luna);
+}
+
+/// The names of the targets `built` makes images through.
+fn image_targets(built: &Built) -> Vec<&str> {
+    let gateway = built.gateway.as_ref().unwrap();
+    let targets = gateway.routes().targets(Purpose::ImageGenerate).iter();
+    targets.map(|target| target.name.as_str()).collect()
+}
+
+#[test]
+fn images_go_through_the_server_s_own_openai_where_it_makes_them_and_openrouter_otherwise() {
+    let mut both = lineup(OPENROUTER, "openrouter", "vendor/main");
+    both.credits = true;
+    let catalogs = [
+        catalog(ProviderKind::Openrouter, None, &["vendor/main"], true),
+        catalog(ProviderKind::Openai, None, &["gpt-6-luna"], false),
+    ];
+    let routed = both.build(&[], &catalogs).unwrap();
+    let at_openrouter = [
+        "openrouter/google/gemini-nano-banana-2.1",
+        "openrouter/openai/gpt-image-2.6-flare",
+        "openrouter/openai/gpt-image-2.6-sunburst",
+    ];
+    assert_eq!(image_targets(&routed), at_openrouter);
+
+    // A person's own account at OpenAI makes none of them on the server's behalf.
+    let theirs = services::own(
+        ProviderKind::Openai,
+        None,
+        Secret::new(any_secret()),
+        vec![],
+    );
+    let theirs = both.build(&[theirs.unwrap()], &catalogs).unwrap();
+    assert_eq!(image_targets(&theirs), at_openrouter);
+
+    both.makers = services::makers(&|name| (name == "GLAVE_OPENAI_KEY").then(any_secret));
+    let direct = both.build(&[], &catalogs).unwrap();
+    assert_eq!(
+        image_targets(&direct),
+        [
+            "openrouter/google/gemini-nano-banana-2.1",
+            "openai/gpt-image-2.6-flare",
+            "openai/gpt-image-2.6-sunburst",
+        ]
+    );
+    let gateway = direct.gateway.as_ref().unwrap();
+    assert!(gateway.serves(Purpose::ImageEdit), "priced by glave's list");
 }

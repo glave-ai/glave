@@ -29,6 +29,9 @@ pub(crate) struct Fake {
     pub gate: Option<Arc<Semaphore>>,
     /// Calls that reached the provider.
     pub calls: AtomicUsize,
+    /// Of what each image it makes reads, the tokens of images sent in, as its provider counts
+    /// them apart.
+    pub images_in: u64,
 }
 
 impl Fake {
@@ -41,6 +44,7 @@ impl Fake {
             seen: Mutex::new(Vec::new()),
             gate: None,
             calls: AtomicUsize::new(0),
+            images_in: 0,
         })
     }
 
@@ -59,6 +63,7 @@ impl Fake {
             seen: Mutex::new(Vec::new()),
             gate: Some(gate),
             calls: AtomicUsize::new(0),
+            images_in: 0,
         })
     }
 
@@ -129,6 +134,7 @@ impl Model for Fake {
             Ok(Made {
                 files: vec![png],
                 completion,
+                images_in: self.images_in,
             })
         })
     }

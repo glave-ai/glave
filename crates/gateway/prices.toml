@@ -6,6 +6,8 @@
 #   input, output                 every entry that isn't priced per request alone
 #   cache_read, cache_write       where billed apart; a cache write at the price of the
 #                                 maker's shortest cache (Anthropic's five minutes, OpenAI's 30)
+#   image_input                   image tokens sent in, for a model billed for them apart from
+#                                 text, where its API counts them apart
 #   image_output                  image tokens made, for a model billed by the image token
 #   per_request                   one request
 #   long                          the prices of every token of a call whose prompt is over
@@ -325,15 +327,16 @@ output = "168"
 date = "2026-11-24"
 page = "https://developers.openai.com/api/docs/pricing"
 
-# GPT Image, by the image token: text in at `input`, images out apart. Images in ($8) wait for a
-# provider that reports them apart from text. The page says the cached input of GPT Image 2 and
-# 2.5 applies only through the Responses API, which glave doesn't use, so only the 2.6 models have
-# a cache price here.
+# GPT Image, by the image token: text in at `input`, images in and out apart, as OpenAI's Images
+# API counts them. The page says the cached input of GPT Image 2 and 2.5 applies only through the
+# Responses API, which glave doesn't use, so only the 2.6 models have a cache price here; cached
+# images in ($2) are not, as the Images API counts none.
 
 [[prices]]
 service = "openai"
 model = "gpt-image-2.6-sunburst"
 input = "5"
+image_input = "8"
 cache_read = "1.25"
 image_output = "30"
 date = "2026-11-24"
@@ -343,6 +346,7 @@ page = "https://developers.openai.com/api/docs/pricing"
 service = "openai"
 model = "gpt-image-2.6-flare"
 input = "5"
+image_input = "8"
 cache_read = "1.25"
 image_output = "30"
 date = "2026-11-24"
@@ -352,6 +356,7 @@ page = "https://developers.openai.com/api/docs/pricing"
 service = "openai"
 model = "gpt-image-2.5-sunburst"
 input = "5"
+image_input = "8"
 image_output = "30"
 date = "2026-11-24"
 page = "https://developers.openai.com/api/docs/pricing"
@@ -360,6 +365,7 @@ page = "https://developers.openai.com/api/docs/pricing"
 service = "openai"
 model = "gpt-image-2.5-flare"
 input = "5"
+image_input = "8"
 image_output = "30"
 date = "2026-11-24"
 page = "https://developers.openai.com/api/docs/pricing"
@@ -368,6 +374,7 @@ page = "https://developers.openai.com/api/docs/pricing"
 service = "openai"
 model = "gpt-image-2"
 input = "5"
+image_input = "8"
 image_output = "30"
 date = "2026-11-24"
 page = "https://developers.openai.com/api/docs/pricing"

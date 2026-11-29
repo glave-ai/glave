@@ -12,8 +12,9 @@
 //! answers as OpenRouter too (`router.rs`), for an OpenRouter account connected with any key,
 //! its image API with a picture of its own (`picture.rs`). Under [`OPENAI`] it answers as
 //! OpenAI's own API, a maker's, for the server's own account there and an OpenAI account
-//! connected with any key: its models, two of them in glave's price list and one not, and
-//! answers that say what they used and no cost, as a maker's do, so glave's list prices them.
+//! connected with any key: its models, two of them in glave's price list and one not, its
+//! Images API with the same picture, and answers that say what they used and no cost, as a
+//! maker's do, so glave's list prices them.
 
 use glave_ports::testing::{FakeHttp, Received};
 use serde_json::json;
@@ -156,6 +157,8 @@ pub(crate) fn start() -> Result<FakeHttp, String> {
             Some(openai_models())
         } else if method == "POST" && path == format!("{OPENROUTER}/images") {
             Some(super::picture::answer())
+        } else if method == "POST" && path.starts_with(&format!("{OPENAI}/images/")) {
+            Some(super::picture::from_openai())
         } else if method == "GET" && path.starts_with(SEARCH) {
             Some(found())
         } else {

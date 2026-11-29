@@ -3,11 +3,12 @@
 
 #[cfg(test)]
 mod over_http {
-    use glave_event::{Arguments, Part, StopReason};
+    use glave_event::{Arguments, BlobRef, Part, StopReason};
     use glave_ports::auth::IDLE_TIMEOUT;
     use glave_ports::testing::{fake_secret, unreached};
     use glave_ports::{
-        Failure, Message, ModelProvider, ModelRequest, ProviderError, ToolChoice, block_on,
+        Failure, InlineFile, Message, ModelProvider, ModelRequest, ProviderError, ToolChoice,
+        block_on,
     };
     use glave_provider_openai::fake::{FakeServer, Reply};
     use glave_provider_openai::{Config, OpenAiCompatible};
@@ -103,6 +104,127 @@ mod over_http {
         assert!(empty.files.is_empty(), "no image, and billed as it says");
         let billed = empty.completion.cost.unwrap().amount.nanos;
         assert_eq!(billed, glave_event::Nanos::new(40_000_000));
+    }
+
+    /// What OpenAI's own Images API answers: one PNG, the tokens it read, `images` of them an
+    /// image's, and the tokens it made; no cost.
+    fn openai_made(images: u64) -> Reply {
+        let answer = json!({
+            "created": 1_748_372_400,
+            "background": "opaque",
+            "data": [{"b64_json": "iVBORw0KGgo="}],
+            "output_format": "png",
+            "quality": "high",
+            "size": "1024x1024",
+            "usage": {
+                "input_tokens": 50 + images,
+                "input_tokens_details": {"text_tokens": 50, "image_tokens": images},
+                "output_tokens": 6_240,
+                "output_tokens_details": {"text_tokens": 0, "image_tokens": 6_240},
+                "total_tokens": 6_290 + images,
+            },
+        });
+        Reply::Status(200, answer.to_string())
+    }
+
+    #[test]
+    fn openai_s_own_images_api_makes_and_edits_saying_the_images_read_apart_and_no_cost() {
+        let refused = json!({"error": {
+            "message": "Your request was rejected by the safety system.",
+            "type": "image_generation_user_error",
+            "param": null,
+            "code": "moderation_blocked",
+        }});
+        let server = FakeServer::start(vec![
+            openai_made(0),
+            openai_made(6_000),
+            Reply::Status(400, refused.to_string()),
+        ])
+        .unwrap();
+        let key = fake_secret("sk-");
+        let provider = OpenAiCompatible::new(Config {
+            provider: "openai".into(),
+            ..Config::for_url(server.url(), Some(key.clone())).unwrap()
+        })
+        .unwrap();
+        let mut asked = request();
+        asked.model = "gpt-image-2.6-flare".into();
+        asked.purpose = glave_ports::Purpose::ImageGenerate;
+        let ask = glave_ports::MediaAsk {
+            aspect_ratio: Some("1:1".into()),
+            ..glave_ports::MediaAsk::default()
+        };
+        let made = block_on!(provider.make(&asked, &ask)).unwrap();
+        assert_eq!(made.files.len(), 1);
+        assert_eq!(made.files[0].media_type.as_deref(), Some("image/png"));
+        let counts = made.completion.usage.counts();
+        assert_eq!(
+            (counts.input, counts.output, made.images_in),
+            (50, 6_240, 0)
+        );
+        assert_eq!(made.completion.cost, None, "the list prices it");
+
+        // An edit sends its image in, transparent as a PNG, through the edits endpoint.
+        let image = BlobRef {
+            sha256: glave_ports::digest(b"png"),
+            bytes: 3,
+            media_type: "image/png".into(),
+        };
+        asked.purpose = glave_ports::Purpose::ImageEdit;
+        asked.messages = vec![Message::User {
+            parts: vec![
+                Part::Text {
+                    text: "Make the sky purple.".into(),
+                },
+                Part::File {
+                    blob: image.clone(),
+                    name: None,
+                    resized: None,
+                },
+            ],
+        }];
+        asked.files = vec![InlineFile {
+            sha256: image.sha256,
+            media_type: image.media_type,
+            data: "cG5n".into(),
+        }];
+        let clear = glave_ports::MediaAsk {
+            aspect_ratio: Some("auto".into()),
+            transparent: true,
+            ..glave_ports::MediaAsk::default()
+        };
+        let edited = block_on!(provider.make(&asked, &clear)).unwrap();
+        let counts = edited.completion.usage.counts();
+        assert_eq!((counts.input, edited.images_in), (6_050, 6_000));
+
+        // A refusal says why, in OpenAI's words, and is not tried again elsewhere.
+        let failed = block_on!(provider.make(&asked, &clear)).unwrap_err();
+        assert!(!failed.is_transient(), "{failed:?}");
+        assert!(
+            failed.to_string().contains("rejected by the safety system"),
+            "{failed}"
+        );
+
+        let received = server.received();
+        assert_eq!(received[0].line, "POST /v1/images/generations");
+        assert_eq!(received[0].body["size"], "1024x1024");
+        assert!(received[0].body.get("images").is_none());
+        assert_eq!(received[1].line, "POST /v1/images/edits");
+        let sent = &received[1].body;
+        assert_eq!(
+            sent["images"],
+            json!([{"image_url": "data:image/png;base64,cG5n"}])
+        );
+        assert_eq!(
+            (&sent["background"], &sent["output_format"], &sent["size"]),
+            (&json!("transparent"), &json!("png"), &json!("auto"))
+        );
+        let bearer = format!("Bearer {key}");
+        assert!(
+            received
+                .iter()
+                .all(|r| r.authorization.as_deref() == Some(&bearer))
+        );
     }
 
     #[test]

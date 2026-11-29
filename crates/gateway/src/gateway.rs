@@ -159,9 +159,8 @@ impl Gateway {
                 Ok((made, reported)) => {
                     if let Some(paying) = paying {
                         let usage = &made.completion.usage;
-                        paying
-                            .settle(reported, (usage.counts(), usage.estimated()))
-                            .await;
+                        let used = (usage.counts(), made.images_in, usage.estimated());
+                        paying.settle(reported, used).await;
                     }
                     return Ok(made);
                 }
@@ -215,6 +214,7 @@ impl Gateway {
                 answered.map(|completion| Made {
                     files: Vec::new(),
                     completion,
+                    images_in: 0,
                 })
             }
             Call::Make(ask) => {
@@ -227,16 +227,16 @@ impl Gateway {
             |Made {
                  files,
                  mut completion,
+                 images_in,
              }| {
                 let reported = completion.cost.as_ref().map(|cost| cost.amount);
                 // An answer that reports nothing it used is not priced at nothing: credits count it
                 // otherwise ([`Paying::settle`]), and its receipt says no cost.
                 let reported_none = completion.usage.counts() == TokenCounts::default();
                 if completion.cost.is_none() && !reported_none {
-                    completion.cost = target
-                        .price
-                        .as_ref()
-                        .map(|price| price.cost(&completion.usage.counts()));
+                    let counts = completion.usage.counts();
+                    let price = target.price.as_ref();
+                    completion.cost = price.map(|price| price.cost(&counts, images_in));
                 }
                 completion.served = Some(Served {
                     route: request.purpose.id().to_owned(),
@@ -245,7 +245,12 @@ impl Gateway {
                     effort,
                     reasoning_stripped: stripped,
                 });
-                (Made { files, completion }, reported)
+                let made = Made {
+                    files,
+                    completion,
+                    images_in,
+                };
+                (made, reported)
             },
         );
         let ended = sent.as_ref().map(|(made, _)| &made.completion);
@@ -336,8 +341,8 @@ impl ModelProvider for Gateway {
 }
 
 /// The most a call to `target` could cost at its `price`, in dollars: the input, its files' too,
-/// estimated cautiously but never more than the target's window holds, and the longest answer
-/// allowed, a media tier's own most.
+/// estimated cautiously but never more than the target's window holds, a media call's images
+/// at the price of images in, and the longest answer allowed, a media tier's own most.
 fn worst(target: &Target, request: &ModelRequest, needs: &Needs<'_>, price: &Price) -> Money {
     let output = (target.tier.as_ref().map(|tier| tier.output_tokens))
         .or(target.output_for(request, needs.reserve_tokens()))
@@ -345,7 +350,9 @@ fn worst(target: &Target, request: &ModelRequest, needs: &Needs<'_>, price: &Pri
         .or(request.max_output_tokens)
         .or(target.can.max_output_tokens)
         .unwrap_or(DEFAULT_OUTPUT_TOKENS);
-    let input = needs.held_tokens(request.purpose.is_media());
+    let media = request.purpose.is_media();
+    let input = needs.held_tokens(media);
+    let images = if media { needs.images_held() } else { 0 };
     let counts = TokenCounts {
         input: target
             .can
@@ -355,7 +362,7 @@ fn worst(target: &Target, request: &ModelRequest, needs: &Needs<'_>, price: &Pri
         ..TokenCounts::default()
     };
     Money {
-        nanos: price.nanos(&counts),
+        nanos: price.nanos_with_images(&counts, images),
         currency: Currency::USD,
     }
 }

@@ -155,7 +155,7 @@ impl ModelProvider for Model {
         }
     }
 
-    /// Only an OpenAI-compatible endpoint makes media (OpenRouter's image API).
+    /// Only an OpenAI-compatible endpoint makes media (OpenRouter's image API, OpenAI's own).
     async fn make(&self, request: &ModelRequest, ask: &MediaAsk) -> Result<Made, ProviderError> {
         match self {
             Self::OpenAi(openai) | Self::Both { openai, .. } => openai.make(request, ask).await,

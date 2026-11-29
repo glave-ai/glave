@@ -27,7 +27,7 @@ fn lines(list: &PriceList) -> String {
         let _ = writeln!(
             out,
             "{service} {model}: in {} out {} read {} write {} long {:?} images {:?} \
-             request {} ({}, {})",
+             images in {:?} request {} ({}, {})",
             price.input_per_mtok.decimal(),
             price.output_per_mtok.decimal(),
             price.cache_read_per_mtok.decimal(),
@@ -43,6 +43,9 @@ fn lines(list: &PriceList) -> String {
             }),
             price
                 .image_output_per_mtok
+                .map(|each| each.decimal().to_string()),
+            price
+                .image_input_per_mtok
                 .map(|each| each.decimal().to_string()),
             price.per_request.decimal(),
             entry.date,

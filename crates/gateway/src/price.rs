@@ -19,9 +19,12 @@ pub struct Price {
     pub output_per_mtok: Nanos,
     /// Dearer prices for every token of a call whose prompt is longer than its maker names.
     pub(crate) long: Option<LongPrice>,
+    /// Image tokens sent in, per million, for an image model billed for them apart from text:
+    /// what the images in its provider counts apart are priced at ([`glave_ports::Made`]).
+    pub(crate) image_input_per_mtok: Option<Nanos>,
     /// Image tokens made, per million, for an image model billed by the image token: what its
     /// answer is priced at where that is dearer than text, since its answer is its images and no
-    /// provider glave reaches reports image tokens apart yet.
+    /// provider glave reaches reports image tokens out apart from text.
     pub(crate) image_output_per_mtok: Option<Nanos>,
     /// What each call costs besides its tokens.
     pub(crate) per_request: Nanos,
@@ -54,6 +57,7 @@ impl Price {
             cache_write_per_mtok: input,
             output_per_mtok: output,
             long: None,
+            image_input_per_mtok: None,
             image_output_per_mtok: None,
             per_request: Nanos::ZERO,
         }
@@ -83,15 +87,25 @@ impl Price {
     /// rounded up, so a call that cost anything never counts as free, and at the most there can
     /// be if it would not fit.
     pub(crate) fn nanos(&self, counts: &TokenCounts) -> Nanos {
+        self.nanos_with_images(counts, 0)
+    }
+
+    /// What `counts` cost, as [`Self::nanos`] says, `images_in` of the input neither read from
+    /// nor written to the cache being images sent in, at the price of images in where there is
+    /// one.
+    pub(crate) fn nanos_with_images(&self, counts: &TokenCounts, images_in: u64) -> Nanos {
         let rates = self.rates(counts);
         let fresh = (counts.input)
             .saturating_sub(counts.cache_read)
             .saturating_sub(counts.cache_write);
+        let images = images_in.min(fresh);
         let at = |tokens: u64, per_mtok: Nanos| {
             let per_mtok = u128::try_from(per_mtok.get()).unwrap_or(0);
             u128::from(tokens).saturating_mul(per_mtok)
         };
-        let total = at(fresh, rates.input_per_mtok)
+        let images_per_mtok = self.image_input_per_mtok.unwrap_or(rates.input_per_mtok);
+        let total = at(fresh.saturating_sub(images), rates.input_per_mtok)
+            .saturating_add(at(images, images_per_mtok))
             .saturating_add(at(counts.cache_read, rates.cache_read_per_mtok))
             .saturating_add(at(counts.cache_write, rates.cache_write_per_mtok))
             .saturating_add(at(counts.output, rates.output_per_mtok));
@@ -99,11 +113,12 @@ impl Price {
         tokens.saturating_add(self.per_request.max(Nanos::ZERO))
     }
 
-    /// The cost of `counts`, as `model.responded` records it.
-    pub(crate) fn cost(&self, counts: &TokenCounts) -> Cost {
+    /// The cost of `counts`, `images_in` of them images sent in, as `model.responded` records
+    /// it.
+    pub(crate) fn cost(&self, counts: &TokenCounts, images_in: u64) -> Cost {
         Cost {
             amount: Money {
-                nanos: self.nanos(counts),
+                nanos: self.nanos_with_images(counts, images_in),
                 currency: self.currency,
             },
             price_list: self.list.clone(),
@@ -151,7 +166,7 @@ mod tests {
             Nanos::new(1),
             "a fraction of a billionth is never free"
         );
-        assert_eq!(price.cost(&counts).price_list, "test-2026-10");
+        assert_eq!(price.cost(&counts, 0).price_list, "test-2026-10");
     }
 
     #[test]
@@ -232,6 +247,24 @@ mod tests {
             ..TokenCounts::default()
         };
         assert_eq!(gpt_image.nanos(&counts), Nanos::new(500_000 + 30_000_000));
+        // Of the 100 read, 60 are an image's, at its own price where it has one.
+        let reading = Price {
+            image_input_per_mtok: Some(Nanos::new(8_000_000_000)),
+            ..gpt_image.clone()
+        };
+        let read = 40 * 5_000 + 60 * 8_000;
+        let images = Nanos::new(read + 30_000_000);
+        assert_eq!(reading.nanos_with_images(&counts, 60), images);
+        assert_eq!(
+            gpt_image.nanos_with_images(&counts, 60),
+            gpt_image.nanos(&counts),
+            "with no price for images in, at the price of input"
+        );
+        assert_eq!(
+            reading.nanos_with_images(&counts, 1_000),
+            Nanos::new(100 * 8_000 + 30_000_000),
+            "never more images than it read"
+        );
         let search = Price {
             per_request: Nanos::new(5_000_000),
             ..Price::per_mtok("test", Nanos::ZERO, Nanos::ZERO, Nanos::ZERO)
