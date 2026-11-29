@@ -71,6 +71,14 @@ fn models() -> Vec<(&'static str, &'static str, u64, Vec<Serving>)> {
                 serving("dunes", "unknown", (0.18, 0.75), 120, false),
             ],
         ),
+        // One the stand-in also serves as OpenAI itself (`model.rs`), so a glave with both
+        // shows it once, tried at OpenAI first.
+        (
+            "openai/gpt-6.1-terra",
+            "OpenAI: GPT-6.1 Terra",
+            400_000,
+            vec![serving("northwind", "unknown", (1.00, 5.00), 100, true)],
+        ),
     ]
 }
 
@@ -203,7 +211,7 @@ mod tests {
     #[test]
     fn it_answers_as_openrouter_for_each_list_glave_reads() {
         let models = answer("/api/v1/models").unwrap();
-        assert_eq!(models["data"].as_array().unwrap().len(), 3);
+        assert_eq!(models["data"].as_array().unwrap().len(), 4);
         let providers = answer("/api/v1/providers").unwrap();
         assert_eq!(providers["data"][0]["headquarters"], "CN");
         assert_eq!(providers["data"][1]["datacenters"], Value::Null, "not said");

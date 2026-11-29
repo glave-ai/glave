@@ -82,7 +82,7 @@ impl ModelAccounts {
     /// whose catalog is a day old or more, or with `all`, every one. Keeps the catalogs when any changed; a service that
     /// cannot be listed keeps its own, and says why.
     pub(super) async fn refresh(&self, all: bool) -> Result<Refreshed, ApiError> {
-        let own = self.lineup().own_account();
+        let own = self.lineup().own_accounts();
         let connected = self.ledger.accounts().await?.providers;
         let accounts: Vec<ProviderConnected> = own.into_iter().chain(connected).collect();
         let kept = self.kept_catalogs().await?;

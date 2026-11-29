@@ -1,20 +1,18 @@
 //! Which models glave runs: the model the flags, the environment or `config.toml` choose, at
-//! its endpoint, first and the default, as before; then the models of the accounts the person
-//! connected, the first account's first model the default when nothing else chooses one.
-//! Built again whenever the accounts change.
+//! its endpoint, first and the default, as before; then the models of the server's own
+//! accounts and of those the person connected, the first account's first model the default
+//! when nothing else chooses one. Where the server keeps credits, a model no one can price is
+//! not offered. Built again whenever the accounts change.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use glave_config::policy::{Choices, Constraints, ModelEntry, Source, check_model};
-use glave_event::{
-    Catalog, CatalogModel, CatalogProvider, Principal, ProviderConnected, ProviderId, ProviderKind,
-};
+use glave_event::{Catalog, CatalogModel, CatalogProvider, ProviderConnected, ProviderKind};
 use glave_gateway::{Gateway, PriceList, Router, Target};
 use glave_ports::settings::{Judge, PriceEntry};
 use glave_session::Models;
 use glave_session::protocol::ModelInfo;
-use jiff::Timestamp;
 
 use crate::config::Endpoint;
 use crate::gateway::{Allowed, free_if_here, gateway, offered, routing_if_router};
@@ -22,6 +20,7 @@ use crate::model::Model;
 use crate::setup::Setup;
 
 use super::describe::{self, cards_for, rank, service_name};
+use super::services;
 
 /// What the models are built from, kept to build them again.
 #[derive(Clone)]
@@ -38,6 +37,8 @@ pub(crate) struct Lineup {
     credits: bool,
     /// The payer's own prices (`[[prices]]`), before glave's list.
     prices: Vec<PriceEntry>,
+    /// The server's own accounts at the makers, each from its key in the server's environment.
+    makers: Vec<ProviderConnected>,
 }
 
 /// The models of one lineup: the gateway to them, what `model/list` offers, and the endpoint
@@ -72,28 +73,29 @@ impl Lineup {
                 .prices
                 .as_ref()
                 .map_or_else(Vec::new, |prices| prices.value.clone()),
+            makers: services::makers(&|name| std::env::var(name).ok()),
         }
     }
 
     /// The account of the server's own that the endpoint its settings choose is, when that is
     /// OpenRouter itself: read and offered as a person's is, with its catalog kept beside
-    /// theirs, so its models have prices for credits and providers for filters. No one
-    /// connected it, so it is never kept and never listed as anyone's.
-    pub(crate) fn own_account(&self) -> Option<ProviderConnected> {
+    /// theirs, so its models have prices for credits and providers for filters.
+    fn own_account(&self) -> Option<ProviderConnected> {
         let endpoint = self.configured.as_ref()?;
         let provider = &endpoint.provider;
         if provider.provider != "openrouter" || !super::at_openrouter(&provider.base_url) {
             return None;
         }
-        Some(ProviderConnected {
-            // Never kept or shown: it only has to be one.
-            provider: ProviderId::new(Timestamp::UNIX_EPOCH, [0; 10]).ok()?,
-            kind: ProviderKind::Openrouter,
-            url: None,
-            key: provider.auth.fixed_key()?.clone(),
-            models: vec![endpoint.model.clone()],
-            by: Principal::glave(),
-        })
+        let key = provider.auth.fixed_key()?.clone();
+        let models = vec![endpoint.model.clone()];
+        services::own(ProviderKind::Openrouter, None, key, models)
+    }
+
+    /// Every account of the server's own, whose catalogs it lists and keeps beside people's:
+    /// its OpenRouter, then its accounts at the makers. None is ever kept or listed as anyone's.
+    pub(crate) fn own_accounts(&self) -> Vec<ProviderConnected> {
+        let makers = self.makers.iter().cloned();
+        self.own_account().into_iter().chain(makers).collect()
     }
 
     /// What models cost: the payer's own prices, then glave's list, each winning over a
@@ -113,7 +115,7 @@ impl Lineup {
         }
     }
 
-    /// Whether the server's own account offers `model`, `main` being the model its settings
+    /// Whether the server's own OpenRouter offers `model`, `main` being the model its settings
     /// choose: every model its catalog lists on a server whose people pay for what they use and
     /// whose settings name no models, otherwise only those it names, `main` and the judge's. So
     /// choosing one model in the settings never offers everyone the rest on the server's key.
@@ -124,68 +126,88 @@ impl Lineup {
             || self.entries.iter().any(|entry| entry.id.trim() == model)
     }
 
-    /// The models of the configured endpoint, of the server's own account when it is one, and
-    /// of `accounts`, as their services' `catalogs` describe them, those the policy allows: one
-    /// entry per model, whichever accounts run it, in the order of their services' [`rank`].
+    /// The models of `account` at `provider` that the policy allows, as `catalogs` list them:
+    /// of the server's own OpenRouter, `own_main` the model its settings choose, only those it
+    /// [`offers`](Self::offers).
+    fn allowed_at<'a>(
+        &self,
+        account: &'a ProviderConnected,
+        catalogs: &'a [Catalog],
+        (provider, own_main): (&str, Option<&str>),
+    ) -> Vec<&'a str> {
+        let offers = |model: &&str| own_main.is_none_or(|main| self.offers(model, main));
+        let allows = |model: &&str| {
+            let name = format!("{provider}/{model}");
+            check_model(&name, &Source::Default, &self.constraints).is_ok()
+        };
+        let listed = super::offered_by(account, catalogs).into_iter();
+        listed.filter(offers).filter(allows).collect()
+    }
+
+    /// The models of the configured endpoint, of the server's own accounts, and of `accounts`,
+    /// as their services' `catalogs` describe them, those the policy allows, and where the
+    /// server keeps credits those with a price: one entry per model, whichever accounts run it,
+    /// in the order of their services' [`rank`].
     pub(crate) fn build(
         &self,
         accounts: &[ProviderConnected],
         catalogs: &[Catalog],
     ) -> anyhow::Result<Built> {
+        let prices = self.prices()?;
         let mut targets: Vec<(u8, Target)> = Vec::new();
         let mut media = Vec::new();
         let mut about = HashMap::new();
         let mut first = None;
         let own = self.own_account();
-        let main = self
-            .configured
-            .as_ref()
-            .map(|endpoint| endpoint.model.as_str());
+        let main = self.configured.as_ref().map(|e| e.model.as_str());
+        // Only the server's own OpenRouter is narrowed to the models its settings name.
         let accounts = own
             .iter()
             .map(|account| (account, main))
+            .chain(self.makers.iter().map(|account| (account, None)))
             .chain(accounts.iter().map(|account| (account, None)));
         for (account, own_main) in accounts {
-            let allowed: Vec<&str> = super::offered_by(account, catalogs)
-                .into_iter()
-                .filter(|model| own_main.is_none_or(|main| self.offers(model, main)))
-                .filter(|model| {
-                    super::endpoint_of(account, model).is_some_and(|endpoint| {
-                        let name = format!("{}/{model}", endpoint.provider.provider);
-                        check_model(&name, &Source::Default, &self.constraints).is_ok()
-                    })
-                })
-                .collect();
-            let Some(mut endpoint) = allowed
-                .first()
-                .and_then(|model| super::endpoint_of(account, model))
-            else {
+            let Some(mut endpoint) = super::endpoint_of(account, "") else {
                 continue;
             };
+            let provider = endpoint.provider.provider.clone();
+            let allowed = self.allowed_at(account, catalogs, (&provider, own_main));
+            if allowed.is_empty() {
+                continue;
+            }
             if let Some(configured) = self.configured.as_ref().filter(|_| own_main.is_some()) {
                 endpoint.provider.idle_timeout = configured.provider.idle_timeout;
             }
             let handle: Arc<dyn glave_gateway::Model> = Arc::new(Model::for_endpoint(&endpoint)?);
-            let provider = &endpoint.provider.provider;
             let catalog = super::catalog_of(account, catalogs);
             let providers: Arc<[CatalogProvider]> =
                 catalog.map_or_else(Arc::default, |catalog| catalog.providers.clone().into());
+            let mut kept = None;
             for model in allowed {
-                let target = target_at(&handle, provider, model, catalog, &providers);
-                about.insert(target.name.clone(), (catalog, service_name(provider)));
-                targets.push((rank(account.kind), free_if_here(target, &endpoint)));
+                let target = target_at(&handle, &provider, model, catalog, &providers);
+                let target = free_if_here(prices.priced(target), &endpoint);
+                // Where people pay for what they use, no call to a model no one can price is
+                // sent, so none is offered.
+                if self.credits && target.price.is_none() {
+                    continue;
+                }
+                kept.get_or_insert(model);
+                about.insert(target.name.clone(), (catalog, service_name(&provider)));
+                targets.push((rank(account.kind), target));
             }
             if media.is_empty() && account.kind == ProviderKind::Openrouter {
                 media = super::media::routes(&handle, catalog, &providers, &self.constraints);
             }
-            first.get_or_insert(endpoint);
+            if let Some(model) = kept {
+                model.clone_into(&mut endpoint.model);
+                first.get_or_insert(endpoint);
+            }
         }
         // Stable: each service's models keep their order.
         targets.sort_by_key(|(rank, _)| *rank);
         let Some(endpoint) = self.configured.clone().or(first) else {
             return Ok(Built::default());
         };
-        let prices = self.prices()?;
         let allowed = self.allowed(&prices);
         let judge = self.judge.model(&endpoint.model);
         let mut gateway = gateway(
@@ -202,7 +224,7 @@ impl Lineup {
         let describe = |group: &[&Target]| self.described(group, &about, catalogs);
         let models = Models {
             default: Some((endpoint.model.clone(), endpoint.provider.provider.clone())),
-            offered: offered(&gateway, describe),
+            offered: offered(&gateway, self.credits, describe),
         };
         Ok(Built {
             gateway: Some(gateway),
@@ -293,62 +315,4 @@ pub(super) fn described_at(
 }
 
 #[cfg(test)]
-mod tests {
-    use glave_ports::testing::fake_secret;
-
-    use super::*;
-
-    /// A lineup whose settings choose `model` at `url`, named `provider`.
-    fn lineup(url: &str, provider: &str, model: &str) -> Lineup {
-        let mut config =
-            glave_provider_openai::Config::for_url(url, Some(fake_secret("sk-or-"))).unwrap();
-        provider.clone_into(&mut config.provider);
-        Lineup {
-            configured: Some(Endpoint {
-                local: false,
-                provider: config,
-                claude: None,
-                model: model.to_owned(),
-                at: String::new(),
-                key_from: "",
-            }),
-            judge: Judge::Main,
-            judge_from: Source::Default,
-            main_from: None,
-            entries: Vec::new(),
-            entries_from: Source::Default,
-            constraints: Constraints::default(),
-            credits: false,
-            prices: Vec::new(),
-        }
-    }
-
-    const OPENROUTER: &str = "https://openrouter.ai/api/v1";
-
-    #[test]
-    fn only_openrouter_itself_is_the_servers_own_account() {
-        let own = lineup(OPENROUTER, "openrouter", "m").own_account().unwrap();
-        assert!(own.key.expose().starts_with("sk-or-"));
-        assert_eq!(own.models, ["m"]);
-        assert!(
-            lineup("https://keys.example.com/v1", "openrouter", "m")
-                .own_account()
-                .is_none(),
-            "a key named for OpenRouter never goes elsewhere for a catalog"
-        );
-        assert!(lineup(OPENROUTER, "other", "m").own_account().is_none());
-    }
-
-    #[test]
-    fn the_whole_catalog_is_offered_only_where_people_pay_and_no_models_are_named() {
-        let mut plain = lineup(OPENROUTER, "openrouter", "m");
-        assert!(plain.offers("m", "m") && !plain.offers("n", "m"));
-        plain.credits = true;
-        assert!(plain.offers("n", "m"));
-        plain.entries = vec![ModelEntry {
-            id: "n".to_owned(),
-            name: None,
-        }];
-        assert!(plain.offers("n", "m") && plain.offers("m", "m") && !plain.offers("o", "m"));
-    }
-}
+mod tests;

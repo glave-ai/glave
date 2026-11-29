@@ -150,6 +150,15 @@ pub(crate) fn glave(place: &Place, server: &FakeServer, args: &[&str], stdin: &s
 pub(crate) const SEARCH_STAND_IN: (&str, &str) =
     ("GLAVE_SEARCH_URL", "http://127.0.0.1:9/res/v1/web/search");
 
+/// No key of the server's own at any maker, given to every glave a test starts, so none reaches
+/// a maker whatever keys the test's own environment holds (a key left empty is none); a test may
+/// give its own.
+pub(crate) const NO_MAKERS: [(&str, &str); 3] = [
+    ("GLAVE_ANTHROPIC_KEY", ""),
+    ("GLAVE_OPENAI_KEY", ""),
+    ("GLAVE_DEEPINFRA_KEY", ""),
+];
+
 /// `glave` started with `args`, still running, and stopped when dropped.
 pub(crate) fn start(place: &Place, server: &FakeServer, args: &[&str]) -> Running {
     start_with(place, server, args, &[])
@@ -168,6 +177,7 @@ pub(crate) fn start_with(
         .env(Lifeline::VARIABLE, &place.lifeline.path)
         .env(SEARCH_STAND_IN.0, SEARCH_STAND_IN.1)
         .env_remove("GLAVE_SEARCH_KEY")
+        .envs(NO_MAKERS)
         .envs(env.iter().copied())
         .current_dir(&place.project)
         .env("GLAVE_BASE_URL", server.url())

@@ -44,6 +44,7 @@ pub(crate) fn service_name(provider: &str) -> String {
         "azure" => "Azure OpenAI",
         "bedrock" => "Amazon Bedrock",
         "vertex" => "Google Vertex AI",
+        "api.deepinfra.com" => "DeepInfra",
         "ollama" => "Ollama",
         "local" => "Local server",
         other => other,

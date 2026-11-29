@@ -14,6 +14,7 @@ mod images;
 mod lineup;
 mod media;
 mod refresh;
+mod services;
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
@@ -35,6 +36,7 @@ use crate::model;
 
 pub(crate) use describe::{identity, service_name};
 pub(crate) use lineup::{Built, Lineup, endpoint};
+pub(crate) use services::check_stand_ins;
 
 /// The longest key taken, in bytes.
 const LONGEST_KEY: usize = 4096;
@@ -214,79 +216,47 @@ impl Providers for ModelAccounts {
     }
 }
 
-/// The variable that puts a stand-in on this computer in place of OpenRouter's API, such as
-/// try-org's, so its screens are tried with no account, network or cost. Nothing else: people's
-/// OpenRouter keys go to it, so glave takes none elsewhere (`stand_in`).
-const OPENROUTER_STAND_IN: &str = "GLAVE_OPENROUTER_URL";
-
-/// OpenRouter's own API.
-const OPENROUTER: &str = "https://openrouter.ai/api/v1";
-
-/// The stand-in for OpenRouter `value` names, when it is one on this computer; none when it
-/// names none. Refused, saying why, for one elsewhere.
-fn stand_in(value: Option<String>) -> anyhow::Result<Option<String>> {
-    let Some(url) = value.filter(|url| !url.trim().is_empty()) else {
-        return Ok(None);
-    };
-    let here = Config::for_url(url.clone(), None).is_some_and(|config| config.is_local());
-    anyhow::ensure!(
-        here,
-        "{OPENROUTER_STAND_IN} names {}, which is not on this computer: it only stands in for \
-         OpenRouter here, since people's OpenRouter keys go to it",
-        glave_ports::host::shown(&url)
-    );
-    Ok(Some(url))
-}
-
-/// Refuses to start with a stand-in for OpenRouter that is not on this computer.
-pub(crate) fn check_stand_in() -> anyhow::Result<()> {
-    stand_in(std::env::var(OPENROUTER_STAND_IN).ok()).map(|_| ())
-}
-
-/// Where the API of `kind` is: the service's own, OpenRouter's stand-in on this computer when
-/// one is set, or `url` for another server.
-fn base_url(kind: ProviderKind, url: Option<&str>) -> Option<String> {
-    Some(
-        match kind {
-            ProviderKind::Openai => "https://api.openai.com/v1",
-            ProviderKind::Anthropic => "https://api.anthropic.com",
-            ProviderKind::Openrouter => {
-                let set = stand_in(std::env::var(OPENROUTER_STAND_IN).ok())
-                    .ok()
-                    .flatten();
-                return Some(set.unwrap_or_else(|| OPENROUTER.to_owned()));
-            }
-            ProviderKind::Compatible => url?,
-        }
-        .to_owned(),
-    )
-}
-
 /// Whether `url` is where glave reaches OpenRouter, its stand-in on this computer when one is
 /// set: the only place an account's key may go.
 fn at_openrouter(url: &str) -> bool {
-    base_url(ProviderKind::Openrouter, None)
-        .is_some_and(|base| base.trim_end_matches('/') == url.trim_end_matches('/'))
+    services::known(ProviderKind::Openrouter, None)
+        .is_some_and(|known| known.base_url().trim_end_matches('/') == url.trim_end_matches('/'))
 }
 
-/// The endpoint of `model` at `account`, with its key.
+/// The endpoint of `model` at `account`, with its key. A service glave knows is reached at its
+/// stand-in on this computer when one is set, and named as that service wherever it is reached:
+/// OpenRouter's stand-in too is a router, and Anthropic's speaks its Messages API.
 pub(crate) fn endpoint_of(account: &ProviderConnected, model: &str) -> Option<Endpoint> {
-    let base = base_url(account.kind, account.url.as_deref())?;
+    let known = services::known(account.kind, account.url.as_deref());
+    let base = match known {
+        Some(known) => known.base_url(),
+        None => account.url.clone()?,
+    };
     let mut provider = Config::for_url(base, Some(account.key.expose().to_owned()))?;
-    if model::speaks_anthropic(&provider) {
-        "anthropic".clone_into(&mut provider.provider);
+    match known {
+        Some(known) => known.name.clone_into(&mut provider.provider),
+        None if model::speaks_anthropic(&provider) => {
+            "anthropic".clone_into(&mut provider.provider);
+        }
+        None => {}
     }
-    // OpenRouter, wherever it is reached: its stand-in too is a router.
-    if account.kind == ProviderKind::Openrouter {
-        "openrouter".clone_into(&mut provider.provider);
-    }
+    let claude = (account.kind == ProviderKind::Anthropic).then(|| model::Claude {
+        config: model::messages(&provider),
+        models: model::Family::All,
+    });
+    // The server's own account at a maker has its key in a variable of the server's.
+    let own = account.by == Principal::glave();
+    let variable = own
+        .then(|| services::key_variable(account.kind, account.url.as_deref()))
+        .flatten();
     Some(Endpoint {
-        local: provider.is_local(),
+        // A stand-in stands in for a service elsewhere.
+        local: known.is_none() && provider.is_local(),
         provider,
-        claude: None,
+        claude,
         model: model.to_owned(),
-        at: AT.to_owned(),
-        key_from: KEY_FROM,
+        at: variable.map_or_else(|| AT.to_owned(), |variable| format!("{variable}'s account")),
+        key_from: variable.unwrap_or(KEY_FROM),
     })
 }
 
@@ -424,20 +394,54 @@ fn refused(account: &ProviderConnected, error: &ProviderError) -> ApiError {
 
 #[cfg(test)]
 mod tests {
+    use glave_ports::testing::any_secret;
+
     use super::*;
 
     #[test]
-    fn openrouter_s_stand_in_is_taken_only_on_this_computer() {
-        let here = "http://127.0.0.1:4321/api/v1".to_owned();
-        assert_eq!(stand_in(Some(here.clone())).unwrap(), Some(here));
-        assert_eq!(stand_in(None).unwrap(), None);
-        assert_eq!(stand_in(Some("  ".into())).unwrap(), None, "empty is unset");
-        let elsewhere = stand_in(Some("https://keys.example.com/api/v1".into()));
-        assert!(
-            elsewhere
-                .unwrap_err()
-                .to_string()
-                .contains("not on this computer")
+    fn the_server_s_own_maker_accounts_are_reached_as_their_services_and_name_their_keys() {
+        let every = |name: &str| name.ends_with("_KEY").then(any_secret);
+        let reached: Vec<Endpoint> = services::makers(&every)
+            .iter()
+            .map(|account| endpoint_of(account, "m").unwrap())
+            .collect();
+        let named: Vec<(&str, &str, &str)> = reached
+            .iter()
+            .map(|e| {
+                (
+                    e.provider.provider.as_str(),
+                    e.provider.base_url.as_str(),
+                    e.key_from,
+                )
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (
+                    "anthropic",
+                    "https://api.anthropic.com",
+                    "GLAVE_ANTHROPIC_KEY"
+                ),
+                ("openai", "https://api.openai.com/v1", "GLAVE_OPENAI_KEY"),
+                (
+                    "api.deepinfra.com",
+                    "https://api.deepinfra.com/v1/openai",
+                    "GLAVE_DEEPINFRA_KEY"
+                ),
+            ]
         );
+        let messages = reached.iter().map(|endpoint| endpoint.claude.is_some());
+        assert_eq!(messages.collect::<Vec<_>>(), [true, false, false]);
+        assert!(reached.iter().all(|endpoint| !endpoint.local));
+        // A person's account at Anthropic's address, as another server, is still Anthropic's.
+        let mut theirs = services::makers(&every).remove(0);
+        let person = glave_event::PrincipalId::new(SystemClock.now(), [7; 10]).unwrap();
+        theirs.by = Principal::person(person);
+        theirs.kind = ProviderKind::Compatible;
+        theirs.url = Some(format!("https://{}", model::ANTHROPIC_HOST));
+        let endpoint = endpoint_of(&theirs, "m").unwrap();
+        assert_eq!(endpoint.provider.provider, "anthropic");
+        assert_eq!(endpoint.key_from, KEY_FROM);
     }
 }

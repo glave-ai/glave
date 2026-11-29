@@ -72,9 +72,9 @@ pub(crate) struct Allowed<'a> {
 
 /// The gateway over `provider` at `endpoint`, with the judge's model, when `judge` names one
 /// other than the main one, and each of `offered` as choices. Fails when `allowed` refuses any
-/// of them. Then each of `accounts` the policy allows: after the main model, when it serves
-/// the same one; in the place of the main model or a choice that is the very same; else a
-/// choice, unless a model of the same id already is.
+/// of them. Then each of `accounts`, priced already, that the policy allows: after the main
+/// model, when it serves the same one; in the place of the main model or a choice that is the
+/// very same; else a choice, unless a model of the same id already is.
 pub(crate) fn gateway(
     provider: Model,
     endpoint: &Endpoint,
@@ -124,7 +124,6 @@ pub(crate) fn gateway(
         if check_model(&target.name, &Source::Default, allowed.constraints).is_err() {
             continue;
         }
-        let target = prices.priced(target);
         if target.name == main.name {
             main = target;
         } else if target.same_model.as_ref() == Some(&same) || target.model == endpoint.model {
@@ -249,15 +248,19 @@ impl GatewaySwitch {
 
     /// Whether a thread may be sent to `model` now: one `model/list` offers.
     pub(crate) fn offers(&self, model: &str) -> bool {
+        let priced_only = self.credits.is_some();
         self.current().is_some_and(|gateway| {
-            models(&gateway).any(|group| group.first().is_some_and(|t| t.model == model))
+            let mut offered = models(&gateway, priced_only);
+            offered.any(|group| group.first().is_some_and(|t| t.model == model))
         })
     }
 }
 
 /// The models `gateway` offers threads: the main one, then its choices, each model once with
-/// every target that serves it, in the order they are tried.
-fn models(gateway: &Gateway) -> impl Iterator<Item = Vec<&Target>> {
+/// every target that serves it, in the order they are tried; with `priced_only`, as where
+/// people pay for what they use, only the choices some target of which has a price, since a
+/// call to one no one can price is refused.
+fn models(gateway: &Gateway, priced_only: bool) -> impl Iterator<Item = Vec<&Target>> {
     let routes = gateway.routes();
     let choices = routes.choices();
     let main = Some(routes.targets(Purpose::Main).iter().collect::<Vec<_>>());
@@ -276,6 +279,9 @@ fn models(gateway: &Gateway) -> impl Iterator<Item = Vec<&Target>> {
                 .filter(|t| t.same_model.as_ref() == Some(same))
                 .collect(),
         )
+    });
+    let grouped = grouped.filter(move |group: &Vec<&Target>| {
+        !priced_only || group.iter().any(|target| target.price.is_some())
     });
     main.into_iter().chain(grouped)
 }
@@ -326,12 +332,16 @@ fn no_model() -> ProviderError {
 }
 
 /// What `model/list` offers: the main model's entry, then one for each of the gateway's
-/// choices, as `describe` says of the targets that serve it.
+/// choices, as `describe` says of the targets that serve it; with `priced_only`, only those
+/// with a price.
 pub(crate) fn offered(
     gateway: &Gateway,
+    priced_only: bool,
     describe: impl Fn(&[&Target]) -> ModelInfo,
 ) -> Vec<ModelInfo> {
-    models(gateway).map(|group| describe(&group)).collect()
+    models(gateway, priced_only)
+        .map(|group| describe(&group))
+        .collect()
 }
 
 #[cfg(test)]
@@ -407,9 +417,17 @@ pub(crate) mod tests {
             .map(|target| target.name.as_str())
             .collect();
         assert_eq!(choices, ["openrouter/small", "openrouter/hope-12b"]);
-        let listed = offered_models(&gateway, |group| ModelInfo::new(&group[0].model));
+        let listed = offered_models(&gateway, false, |group| ModelInfo::new(&group[0].model));
         let ids: Vec<&str> = listed.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["big", "small", "hope-12b"]);
+        // Where people pay for what they use, a choice no one can price is not offered.
+        let priced = offered_models(&gateway, true, |group| ModelInfo::new(&group[0].model));
+        let ids: Vec<&str> = priced.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["big"],
+            "the main model, which the settings choose, stays"
+        );
     }
 
     #[test]

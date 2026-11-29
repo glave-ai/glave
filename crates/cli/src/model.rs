@@ -66,15 +66,7 @@ impl Model {
         let config = &endpoint.provider;
         let Some(claude) = &endpoint.claude else {
             return if speaks_anthropic(config) {
-                Ok(Self::Anthropic(Anthropic::new(
-                    glave_provider_anthropic::Config {
-                        base_url: config.base_url.clone(),
-                        api: glave_provider_anthropic::Api::Messages,
-                        auth: config.auth.clone().in_header(KeyHeader::XApiKey),
-                        provider: config.provider.clone(),
-                        idle_timeout: config.idle_timeout,
-                    },
-                )?))
+                Ok(Self::Anthropic(Anthropic::new(messages(config))?))
             } else {
                 Ok(Self::OpenAi(OpenAiCompatible::new(config.clone())?))
             };
@@ -111,6 +103,17 @@ impl Model {
 /// Whether the endpoint is Anthropic's own API.
 pub(crate) fn speaks_anthropic(config: &Config) -> bool {
     config.host().as_deref() == Some(ANTHROPIC_HOST)
+}
+
+/// Anthropic's own Messages API where `config` points, its key sent as Anthropic takes it.
+pub(crate) fn messages(config: &Config) -> glave_provider_anthropic::Config {
+    glave_provider_anthropic::Config {
+        base_url: config.base_url.clone(),
+        api: glave_provider_anthropic::Api::Messages,
+        auth: config.auth.clone().in_header(KeyHeader::XApiKey),
+        provider: config.provider.clone(),
+        idle_timeout: config.idle_timeout,
+    }
 }
 
 /// How Claude reasons through `endpoint`'s Messages API, when calls for `model` go there and

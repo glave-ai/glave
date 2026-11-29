@@ -20,6 +20,7 @@ mod folders;
 mod https;
 mod installed;
 mod invited;
+mod makers;
 mod mcp;
 mod memory;
 mod onpath;
