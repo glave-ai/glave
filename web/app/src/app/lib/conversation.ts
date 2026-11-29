@@ -429,6 +429,14 @@ export function threadItems(events: readonly RawEvent[]): readonly ThreadItem[] 
           break;
         }
         const parts = partsText(data['parts']);
+        const files = filesOf(data['parts']);
+        if (!person && parts.text === '' && parts.reasoning === '' && files.length === 0) {
+          // A step of the model's that only calls tools, holding nothing but what the model
+          // keeps to be sent back (Gemini's thought signatures, Anthropic's redacted thinking):
+          // nothing to show.
+          approved = false;
+          break;
+        }
         put({
           kind: 'message',
           key: `message-${String(event.seq)}`,
@@ -438,7 +446,7 @@ export function threadItems(events: readonly RawEvent[]): readonly ThreadItem[] 
           reasoning: parts.reasoning,
           thought: thoughtOf(data['thought']),
           steered: theirs && running && asked,
-          files: filesOf(data['parts']),
+          files,
         });
         asked ||= theirs;
         approved = false;

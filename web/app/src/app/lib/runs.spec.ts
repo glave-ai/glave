@@ -1,5 +1,6 @@
-import type { CallItem } from './conversation';
-import { stepping, stepsOf } from './runs';
+import { keptSteps } from '../testing/fixtures';
+import { type CallItem, threadItems } from './conversation';
+import { NO_STEPS, stepping, stepsOf, turnParts } from './runs';
 import type { Turn } from './turns';
 
 describe('runs', () => {
@@ -14,6 +15,19 @@ describe('runs', () => {
     expect(steps.runs.get('b')).toEqual({ key: 'run-3', sentence: 'Ran 2 commands' });
     expect(steps.runs.get('c')).toEqual({ key: 'run-7', sentence: 'Read 1 file' });
     expect([...steps.replies]).toEqual([9]);
+  });
+
+  it('draws no empty message for a step that only calls tools, first in its turn or after a run', () => {
+    // A turn's parts, after the person's message, as a turn's results take them.
+    const items = threadItems(keptSteps('Both say hi.')).slice(1);
+    const shown = turnParts(items, NO_STEPS, new Map()).flatMap((part) =>
+      part.kind === 'run' ? part.items : [part.item],
+    );
+    expect(shown.map((item) => (item.kind === 'message' ? item.text : item.kind))).toEqual([
+      'call',
+      'call',
+      'Both say hi.',
+    ]);
   });
 
   it('asks again as calls are asked for and end, and as a turn ends, once there is any call', () => {

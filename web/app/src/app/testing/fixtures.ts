@@ -87,6 +87,50 @@ export function event(
   };
 }
 
+/** A call of `read` on `path` the model asked for at `seq`, and its result just after. */
+function readAt(seq: number, path: string): readonly RawEvent[] {
+  const call = `call_${String(seq)}`;
+  const asked = { call_id: call, tool: 'read', arguments: { json: { path } } };
+  return [
+    event(seq, 'tool.call.requested', { ...asked, summary: `Read ${path}`, kind: 'read' }),
+    event(seq + 1, 'tool.call.completed', {
+      call_id: call,
+      is_error: false,
+      output: [{ type: 'text', text: 'hi' }],
+    }),
+  ];
+}
+
+/** A part of the model's that holds only what it keeps to be sent back, of `kind`, from `provider`. */
+function kept(provider: string, kind: string, data: string): Readonly<Record<string, unknown>> {
+  const model = provider === 'anthropic' ? 'claude-haiku-5-5' : 'gemini-4-hydrogen';
+  return { type: 'reasoning', opaque: { provider, model, kind, data } };
+}
+
+/**
+ * A turn whose model steps only call tools, each step's message holding nothing but what the
+ * model keeps to be sent back (Gemini's thought signatures, Anthropic's redacted thinking), as
+ * the server records them; it ends with `reply`, or, with none, stopped after its last call.
+ */
+export function keptSteps(reply: string | null): readonly RawEvent[] {
+  const signed = '[{"google":{"thought_signature":"c2ln"}}]';
+  const gemini = kept('generativelanguage.googleapis.com', 'tool_calls.extra_content', signed);
+  const answer = { role: 'assistant', parts: [{ type: 'text', text: reply }] };
+  return [
+    event(1, 'turn.started', {}),
+    event(2, 'message.added', { role: 'user', parts: [{ type: 'text', text: 'Read both' }] }),
+    event(3, 'message.added', { role: 'assistant', parts: [gemini] }),
+    ...readAt(4, 'a.txt'),
+    event(6, 'message.added', {
+      role: 'assistant',
+      parts: [kept('anthropic', 'redacted_thinking', 'ZW5j')],
+    }),
+    ...readAt(7, 'b.txt'),
+    ...(reply === null ? [] : [event(9, 'message.added', answer)]),
+    event(10, 'turn.ended', { outcome: reply === null ? 'cancelled' : 'completed' }),
+  ];
+}
+
 /** What the server answers a thread changed: `files`, all in the turn that started at `turn`. */
 export function changed(
   turn: number,

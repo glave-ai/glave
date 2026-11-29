@@ -1,5 +1,6 @@
 import type { RawEvent } from '@glave/client';
 
+import { keptSteps } from '../testing/fixtures';
 import {
   NO_DRAFT,
   NO_THOUGHT,
@@ -213,6 +214,16 @@ describe('conversation', () => {
     expect(items[3]).toMatchObject({ status: 'failed', output: 'no such file' });
     expect(items[4]).toMatchObject({ call: 'c3', answers: ['B'] });
     expect(items[5]).toMatchObject({ from: 'model', text: 'Done', reasoning: 'hm' });
+  });
+
+  it('shows no message for a step that only calls tools, kept to be sent back alone', () => {
+    const items = threadItems(keptSteps('Both say hi.'));
+    expect(items.map((item) => [item.kind, item.kind === 'message' ? item.text : ''])).toEqual([
+      ['message', 'Read both'],
+      ['call', ''],
+      ['call', ''],
+      ['message', 'Both say hi.'],
+    ]);
   });
 
   it('marks what the person sent while a turn ran, never what glave wrote', () => {
