@@ -58,8 +58,10 @@ jobs:
           POSTGRES_PASSWORD: glave
         ports:
           - 5432:5432
+        # Asked over TCP: the image's first-run setup serves a server of its own on the socket
+        # alone, then stops it, so a check on the socket can pass before the real one starts.
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -h localhost -U postgres"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 15
