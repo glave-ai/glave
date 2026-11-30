@@ -37,7 +37,6 @@ use crate::setup::{self, Setup};
 use crate::trust::Trust;
 use crate::worktrees::OnThisMachine;
 use crate::{home, identity};
-use glave_gateway::WebSearch;
 
 /// The server for this folder, and what the terminal needs to show it.
 pub(crate) struct Wired {
@@ -132,14 +131,13 @@ pub(crate) async fn wire(
     let lineup = Lineup::new(&setup, configured);
     let credits = credits(choices, &store);
     let floor = choices.router_floor.as_ref().map(|floor| &floor.value);
-    let search = crate::gateway::web_search(&setup, &lineup.prices()?)?;
     let lined = line_up(
         args,
         lineup,
         &store,
         identity.person,
         (credits.as_ref(), floor),
-        search,
+        &setup,
     );
     let lined = lined.await?;
     let (workspace, hosts, connected) =
@@ -498,8 +496,8 @@ fn credits(choices: &Choices, store: &Data) -> Option<Arc<Credits<DataLog>>> {
 /// Lines up the models of `lineup` and of the model accounts `person` connected, which they
 /// may connect here unless an organization sets up the models: on a server people sign in to
 /// with OIDC, unless the server has accounts of its own, whose catalogs are kept the same way.
-/// Their calls, and the searches of `search`, are charged to `credits`, where the server keeps
-/// them.
+/// Their calls, and the web searches `setup` sets up at the lineup's prices, are charged to
+/// `credits`, where the server keeps them.
 async fn line_up(
     args: &Args,
     lineup: Lineup,
@@ -509,8 +507,9 @@ async fn line_up(
         Option<&Arc<Credits<DataLog>>>,
         Option<&policy::RouterFloorFile>,
     ),
-    search: Option<WebSearch>,
+    setup: &Setup,
 ) -> anyhow::Result<Lined> {
+    let search = crate::gateway::web_search(setup, &lineup.prices()?)?;
     let no_ledgers = !args.issuers.is_empty() && lineup.own_accounts().is_empty();
     let ledgers = if no_ledgers {
         None
