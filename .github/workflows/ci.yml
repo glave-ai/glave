@@ -159,8 +159,7 @@ jobs:
         if: matrix.libc == 'musl'
         run: |
           rustup target add ${{ matrix.target }}
-          sudo apt-get update -q
-          sudo apt-get install -y -q musl-tools
+          .github/install-musl-tools.sh
       # Saved from main only; each build's cache under a key of its own.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -219,8 +218,7 @@ jobs:
       - name: Install musl's standard library and musl-gcc
         run: |
           rustup target add x86_64-unknown-linux-musl
-          sudo apt-get update -q
-          sudo apt-get install -y -q musl-tools
+          .github/install-musl-tools.sh
         working-directory: .
       # One build cache for the web jobs: this job saves it (from main), the shards restore it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -298,8 +296,7 @@ jobs:
       - name: Install musl's standard library and musl-gcc
         run: |
           rustup target add x86_64-unknown-linux-musl
-          sudo apt-get update -q
-          sudo apt-get install -y -q musl-tools
+          .github/install-musl-tools.sh
         working-directory: .
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -456,8 +453,7 @@ jobs:
       - name: Install musl's standard library and musl-gcc
         run: |
           rustup target add x86_64-unknown-linux-musl
-          sudo apt-get update -q
-          sudo apt-get install -y -q musl-tools
+          .github/install-musl-tools.sh
       - run: cargo build -p glave --target x86_64-unknown-linux-musl
       # With the glave just built in it, as a release's image carries that release's, so a
       # person's computer serves with it rather than having it copied in. Pushed through the
@@ -640,8 +636,7 @@ jobs:
           GLAVE_REQUIRE_LANDLOCK: "1"
           GLAVE_TEST_SANDBOX_HELPER: ${{ github.workspace }}/target/x86_64-unknown-linux-musl/debug/glave
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q musl-tools
+          .github/install-musl-tools.sh
           rustup target add x86_64-unknown-linux-musl
           cargo build -p glave --target x86_64-unknown-linux-musl
           cargo nextest run -p glave-computer -E 'test(/landlock/)'
