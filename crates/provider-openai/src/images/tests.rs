@@ -121,3 +121,132 @@ fn filters_the_image_api_cannot_be_told_refuse_the_call() {
         );
     }
 }
+
+/// What `request` and `ask` send OpenAI's own Images API: where, and its body.
+fn sent_to_openai(request: &ModelRequest, ask: &MediaAsk) -> (String, Value) {
+    let (url, body) = openai::request("https://api.openai.com/v1", request, ask).unwrap();
+    (url, serde_json::from_slice(&body).unwrap())
+}
+
+#[test]
+fn openai_s_own_api_edits_with_the_images_in_order_and_makes_from_a_prompt_alone() {
+    let ask = MediaAsk {
+        aspect_ratio: Some("16:9".into()),
+        transparent: true,
+        settings: json!({"quality": "high"}).as_object().cloned().unwrap(),
+        ..MediaAsk::default()
+    };
+    let mut request = editing(None);
+    request.model = "gpt-image-2.6-flare".into();
+    let person = glave_ports::testing::an_end_user().unwrap();
+    request.end_user = Some(person.clone());
+    let (url, sent) = sent_to_openai(&request, &ask);
+    assert_eq!(url, "https://api.openai.com/v1/images/edits");
+    assert_eq!(
+        sent,
+        json!({
+            "model": "gpt-image-2.6-flare",
+            "prompt": "Make the sky purple, in the second image's style.",
+            "n": 1,
+            "images": [
+                {"image_url": "data:image/png;base64,cG5n"},
+                {"image_url": "data:image/jpeg;base64,anBn"},
+            ],
+            "size": "1536x1024",
+            "background": "transparent",
+            "output_format": "png",
+            "safety_identifier": person.as_str(),
+            "quality": "high",
+        })
+    );
+
+    let Message::User { parts } = &mut request.messages[0] else {
+        panic!("a person's message");
+    };
+    parts.truncate(1);
+    request.end_user = None;
+    let square = MediaAsk {
+        aspect_ratio: Some("1:1".into()),
+        ..MediaAsk::default()
+    };
+    let (url, sent) = sent_to_openai(&request, &square);
+    assert_eq!(url, "https://api.openai.com/v1/images/generations");
+    assert_eq!(
+        sent,
+        json!({
+            "model": "gpt-image-2.6-flare",
+            "prompt": "Make the sky purple, in the second image's style.",
+            "n": 1,
+            "size": "1024x1024",
+        })
+    );
+    let (_, sent) = sent_to_openai(&request, &MediaAsk::default());
+    assert!(sent.get("size").is_none(), "no shape asked, its own");
+}
+
+/// The size OpenAI's API is asked for an image of shape `ratio` from `model`.
+fn size_at(model: &str, ratio: &str) -> String {
+    let mut request = editing(None);
+    request.model = model.into();
+    let ask = MediaAsk {
+        aspect_ratio: Some(ratio.into()),
+        ..MediaAsk::default()
+    };
+    let (_, sent) = sent_to_openai(&request, &ask);
+    sent["size"].as_str().unwrap().to_owned()
+}
+
+/// Every shape the image tools take, `auto` an edit's own.
+const SHAPES: [&str; 9] = [
+    "auto", "1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9",
+];
+
+#[test]
+fn a_model_the_reference_lists_no_size_of_its_own_for_is_asked_the_nearest_standard_one() {
+    // The API reference lists sizes of any width and height for GPT Image 2 and 2.5 alone.
+    assert_eq!(size_at("gpt-image-2.6-flare", "16:9"), "1536x1024");
+    assert_eq!(size_at("gpt-image-1-mini", "9:16"), "1024x1536");
+    assert_eq!(size_at("gpt-image-2.5-flare", "16:9"), "1536x864");
+    for ratio in SHAPES {
+        let size = size_at("gpt-image-2.6-sunburst", ratio);
+        let standard = ["auto", "1024x1024", "1536x1024", "1024x1536"];
+        assert!(standard.contains(&size.as_str()), "{ratio}: {size}");
+    }
+}
+
+#[test]
+fn every_shape_the_tools_take_is_a_size_openai_s_api_takes() {
+    let request = editing(None);
+    for ratio in SHAPES {
+        let size = size_at("gpt-image-2.5-sunburst", ratio);
+        if size == "auto" {
+            continue;
+        }
+        let (width, height) = size.split_once('x').unwrap();
+        let (width, height): (u32, u32) = (width.parse().unwrap(), height.parse().unwrap());
+        // Its image generation guide: sides of multiples of 16, at most 3:1 either way, and
+        // from 655,360 to 8,294,400 pixels; here none above 1536x1152.
+        assert!(width % 16 == 0 && height % 16 == 0, "{ratio}: {size}");
+        assert!(
+            width.max(height) <= 3 * width.min(height),
+            "{ratio}: {size}"
+        );
+        assert!(
+            (655_360..=1536 * 1152).contains(&(width * height)),
+            "{ratio}: {size}"
+        );
+        let (w, h) = ratio.split_once(':').unwrap();
+        let (w, h): (f64, f64) = (w.parse().unwrap(), h.parse().unwrap());
+        let off = (f64::from(width) / f64::from(height)) / (w / h) - 1.0;
+        assert!(off.abs() < 0.01, "{ratio}: {size} is {off} off");
+    }
+    let odd = MediaAsk {
+        aspect_ratio: Some("5:4".into()),
+        ..MediaAsk::default()
+    };
+    let refused = openai::request("https://api.openai.com/v1", &request, &odd).unwrap_err();
+    assert!(
+        matches!(&refused, ProviderError::Unserved { reason, .. } if reason.contains("5:4")),
+        "{refused:?}"
+    );
+}

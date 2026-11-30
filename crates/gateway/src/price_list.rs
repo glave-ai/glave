@@ -131,6 +131,7 @@ impl PriceList {
         Price {
             cache_write_per_mtok: entry.cache_write.unwrap_or(input),
             long,
+            image_input_per_mtok: entry.image_input,
             image_output_per_mtok: entry.image_output,
             per_request: entry.per_request.unwrap_or(Nanos::ZERO),
             ..Price::per_mtok(

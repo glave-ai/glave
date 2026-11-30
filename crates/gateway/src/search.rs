@@ -24,6 +24,7 @@ static WHOLE: Price = Price {
     cache_write_per_mtok: Nanos::ZERO,
     output_per_mtok: Nanos::ZERO,
     long: None,
+    image_input_per_mtok: None,
     image_output_per_mtok: None,
     per_request: Nanos::ZERO,
 };
@@ -66,7 +67,9 @@ impl WebSearch {
             match &found {
                 Ok(found) => {
                     let cost = found.cost.or(Some(self.price));
-                    paying.settle(cost, (TokenCounts::default(), false)).await;
+                    paying
+                        .settle(cost, (TokenCounts::default(), 0, false))
+                        .await;
                 }
                 Err(error) => paying.broke(error).await,
             }

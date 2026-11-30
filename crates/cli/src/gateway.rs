@@ -498,6 +498,7 @@ pub(crate) mod tests {
             output: Some(Nanos::new(2_000_000_000)),
             cache_read: None,
             cache_write: None,
+            image_input: None,
             image_output: None,
             per_request: None,
             long: None,

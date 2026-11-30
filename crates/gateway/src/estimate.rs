@@ -125,14 +125,20 @@ impl<'a> Needs<'a> {
     /// The request's input, its files' too, estimated cautiously: what a call's worst case
     /// holds, each image at the most an image model reads of one when `media`.
     pub(crate) fn held_tokens(&self, media: bool) -> u64 {
-        let image = if media {
-            IMAGE_IN_TOKENS
+        let images = if media {
+            self.images_held()
         } else {
-            IMAGE_READ_TOKENS
+            self.inline_images.saturating_mul(IMAGE_READ_TOKENS)
         };
         self.reserve_tokens()
-            .saturating_add(self.inline_images.saturating_mul(image))
+            .saturating_add(images)
             .saturating_add(self.pdfs)
+    }
+
+    /// The tokens of the images a media call sends in, at the most an image model reads of
+    /// each: what its worst case holds at the price of images in.
+    pub(crate) fn images_held(&self) -> u64 {
+        self.inline_images.saturating_mul(IMAGE_IN_TOKENS)
     }
 
     /// The request's input, its files' too, estimated generously: what a call is charged for

@@ -47,6 +47,15 @@ pub(super) async fn models(
     kind: ProviderKind,
     endpoint: &Endpoint,
 ) -> Result<Vec<CatalogModel>, ProviderError> {
+    Ok(offered(kind, &listing(kind, endpoint).await?))
+}
+
+/// What the account at `endpoint` lists, its `/models` answer, asked with its key: an error
+/// when the key does not work there, or the service cannot be reached.
+pub(super) async fn listing(
+    kind: ProviderKind,
+    endpoint: &Endpoint,
+) -> Result<Value, ProviderError> {
     let model = Model::for_endpoint(endpoint)?;
     let asked = async {
         // OpenRouter lists its models to anyone, so the key is checked on its own.
@@ -59,13 +68,30 @@ pub(super) async fn models(
         };
         model.get(path).await
     };
-    let listing =
-        tokio::time::timeout(CHECK, asked)
-            .await
-            .map_err(|_| ProviderError::Timeout {
-                seconds: CHECK.as_secs(),
-            })??;
-    Ok(offered(kind, &listing))
+    tokio::time::timeout(CHECK, asked)
+        .await
+        .map_err(|_| ProviderError::Timeout {
+            seconds: CHECK.as_secs(),
+        })?
+}
+
+/// The image models of `listing`, a `/models` answer, that glave's image tiers name at an
+/// account of `kind`'s own API: OpenAI's GPT Image, which its list holds beside its chat models
+/// (`media.rs`); none at any other.
+pub(super) fn images(kind: ProviderKind, listing: &Value) -> Vec<CatalogModel> {
+    let data = listing.get("data").and_then(Value::as_array);
+    let named = super::media::openai_models();
+    let id_of = |model: &Value| model.get("id").and_then(Value::as_str).map(str::to_owned);
+    let listed = |id: &&str| {
+        data.into_iter()
+            .flatten()
+            .any(|m| id_of(m).as_deref() == Some(*id))
+    };
+    let ids = named
+        .into_iter()
+        .filter(|_| kind == ProviderKind::Openai)
+        .filter(listed);
+    ids.map(CatalogModel::new).collect()
 }
 
 /// The models of `listing`, a `/models` answer, that glave offers for an account at `kind`,
@@ -172,6 +198,22 @@ mod tests {
             ids(ProviderKind::Openai, &listing),
             ["gpt-new", "o4-mini", "gpt-old"]
         );
+    }
+
+    #[test]
+    fn openai_s_catalog_keeps_the_gpt_image_models_its_list_shows_that_the_tiers_name() {
+        let listing = json!({"data": [
+            {"id": "gpt-6-luna", "created": 3},
+            {"id": "gpt-image-2.6-flare", "created": 2},
+            {"id": "gpt-image-1.5", "created": 1},
+        ]});
+        let kept = |kind| images(kind, &listing).into_iter().map(|m| m.id);
+        assert_eq!(
+            kept(ProviderKind::Openai).collect::<Vec<_>>(),
+            ["gpt-image-2.6-flare"]
+        );
+        assert_eq!(ids(ProviderKind::Openai, &listing), ["gpt-6-luna"]);
+        assert_eq!(kept(ProviderKind::Compatible).count(), 0, "OpenAI's alone");
     }
 
     #[test]
