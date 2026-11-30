@@ -231,12 +231,17 @@ impl Gateway {
              }| {
                 let reported = completion.cost.as_ref().map(|cost| cost.amount);
                 // An answer that reports nothing it used is not priced at nothing: credits count it
-                // otherwise ([`Paying::settle`]), and its receipt says no cost.
+                // otherwise ([`Paying::settle`]), and its receipt says no cost, or the price of
+                // the images it made where its tier says what each counts.
                 let reported_none = completion.usage.counts() == TokenCounts::default();
-                if completion.cost.is_none() && !reported_none {
-                    let counts = completion.usage.counts();
-                    let price = target.price.as_ref();
-                    completion.cost = price.map(|price| price.cost(&counts, images_in));
+                let counts = if reported_none {
+                    media::made_counts(target, files.len())
+                } else {
+                    Some(completion.usage.counts())
+                };
+                if completion.cost.is_none() {
+                    let priced = target.price.as_ref().zip(counts);
+                    completion.cost = priced.map(|(price, counts)| price.cost(&counts, images_in));
                 }
                 completion.served = Some(Served {
                     route: request.purpose.id().to_owned(),
@@ -308,7 +313,7 @@ impl ModelProvider for Gateway {
     /// that can honour it, held and charged as `media`.
     async fn make(&self, request: &ModelRequest, ask: &MediaAsk) -> Result<Made, ProviderError> {
         let route = self.routes.targets(request.purpose);
-        let targets = media::chosen(route, request.purpose, ask)?;
+        let targets = media::chosen(route, request, ask)?;
         self.serve(&targets, request, Call::Make(ask)).await
     }
 

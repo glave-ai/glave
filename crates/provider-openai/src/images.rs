@@ -5,7 +5,8 @@
 //! providers the person's filters leave; one JSON
 //! answer with each image in base64 and what it cost. No standard covers making images, and
 //! the image models glave defaults to are served by nothing else at OpenRouter. At OpenAI
-//! itself, its own Images API instead (`openai.rs`).
+//! itself, its own Images API instead (`openai.rs`); at the Gemini API, its OpenAI-compatible
+//! one, which takes a prompt alone (`gemini.rs`).
 
 use glave_event::{ModelRef, Part, StopReason};
 use glave_ports::auth::{not_encoded, not_json};
@@ -21,12 +22,14 @@ use crate::assemble::usage_and_cost;
 use crate::client::OpenAiCompatible;
 use crate::wire::sort_name;
 
+mod gemini;
 mod openai;
 
 /// The largest answer read: a few images of several megapixels, in base64.
 const MOST_ANSWER: usize = 128 << 20;
 
-/// The request, as OpenRouter's image API takes it: one image at a time.
+/// The request, as OpenRouter's image API takes it, and the Gemini API's but for images sent
+/// in: one image at a time.
 #[derive(Debug, Serialize)]
 pub(crate) struct ImagesRequest<'a> {
     model: &'a str,
@@ -92,19 +95,23 @@ struct Image {
 
 impl OpenAiCompatible {
     /// Makes the image `request` asks, `ask` beside it, through the image API: OpenAI's own
-    /// at OpenAI, else OpenRouter's.
+    /// at OpenAI, the Gemini API's at Google, else OpenRouter's.
     pub(crate) async fn images(
         &self,
         request: &ModelRequest,
         ask: &MediaAsk,
     ) -> Result<Made, ProviderError> {
-        let own = self.provider == "openai";
-        let (url, body) = if own {
-            openai::request(&self.base, request, ask)?
-        } else {
-            let body = serde_json::to_vec(&images_request(request, ask)?);
-            let body = body.map_err(|e| not_encoded(&e))?;
-            (format!("{}/images", self.base), body)
+        // A maker's own answer says what the call used as OpenAI's Images API does, if at all,
+        // and no cost.
+        let own = self.provider == "openai" || self.provider == gemini::GEMINI;
+        let (url, body) = match self.provider.as_str() {
+            "openai" => openai::request(&self.base, request, ask)?,
+            gemini::GEMINI => gemini::request(&self.base, request, ask)?,
+            _ => {
+                let body = serde_json::to_vec(&images_request(request, ask)?);
+                let body = body.map_err(|e| not_encoded(&e))?;
+                (format!("{}/images", self.base), body)
+            }
         };
         let response = self.post(&url, body).await?;
         let answer = self.whole(response, &url, MOST_ANSWER).await?;
@@ -170,6 +177,13 @@ pub(crate) fn images_request<'a>(
         provider: request.route.as_ref().map(providers).transpose()?,
         settings: &ask.settings,
     })
+}
+
+impl ImagesRequest<'_> {
+    /// Whether it sends images in: an edit's image, references.
+    fn sends_images(&self) -> bool {
+        !self.input_references.is_empty()
+    }
 }
 
 /// The parts of a person's message; none of anything else.

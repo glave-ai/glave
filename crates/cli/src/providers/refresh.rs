@@ -253,7 +253,7 @@ async fn listed(
         }
         images
     } else {
-        check::images(account.kind, &listing)
+        check::images(account.kind, account.url.as_deref(), &listing)
     };
     let catalog = Catalog {
         kind: account.kind,

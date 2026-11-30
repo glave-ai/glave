@@ -1,5 +1,5 @@
 //! The picture try-org's stand-in makes for every image it is asked for, as OpenRouter's image
-//! API answers and as OpenAI's own Images API does: a PNG drawn here, a checkerboard in two
+//! API answers and as OpenAI's and Google's own do: a PNG drawn here, a checkerboard in two
 //! greys, its rows stored as they are (PNG's deflate allows that), so a person can see an image
 //! arrive, drawn and saved, with no account, network or cost.
 
@@ -33,6 +33,16 @@ pub(crate) fn from_openai() -> Value {
         "output_format": "png",
         "usage": {"input_tokens": 20, "input_tokens_details": {"text_tokens": 20, "image_tokens": 0},
             "output_tokens": 1_024, "total_tokens": 1_044},
+    })
+}
+
+/// The answer to the Gemini API's `POST /images/generations`: the same picture and its model,
+/// and nothing of what it used, as Google's answer says nothing, so glave's list prices it per
+/// image made.
+pub(crate) fn from_google() -> Value {
+    json!({
+        "data": [{"b64_json": STANDARD.encode(png())}],
+        "model": "gemini-nano-banana-2.1",
     })
 }
 

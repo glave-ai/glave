@@ -262,7 +262,9 @@ fn an_image_at_openai_is_held_and_charged_at_the_list_s_prices_its_images_in_apa
             quality: Quality::Medium,
             settings: serde_json::Map::new(),
             transparent: true,
+            takes_images: true,
             output_tokens: 8_192,
+            image_tokens: None,
             edit_aspect_ratio: None,
         });
     let routes = Routes::new(vec![Fake::new("chat").target("m")])
@@ -298,4 +300,59 @@ fn an_image_at_openai_is_held_and_charged_at_the_list_s_prices_its_images_in_apa
     let made = block_on!(gateway.make(&asked, &MediaAsk::default())).unwrap();
     assert_eq!(made.completion.cost, None, "its receipt says no cost");
     assert_eq!(balance(&credits), 1 + 1_000_000_000 - cost - held);
+}
+
+#[test]
+fn an_image_at_google_is_priced_by_its_tokens_else_per_image_and_with_none_charged_its_hold() {
+    const GOOGLE: &str = "generativelanguage.googleapis.com";
+    let credits = funded(1_000_000_000);
+    let google = Fake::new(GOOGLE);
+    let list = PriceList::built_in().unwrap();
+    let banana = list
+        .priced(google.target("gemini-nano-banana-2.1"))
+        .in_tier(Tier {
+            quality: Quality::Low,
+            settings: serde_json::Map::new(),
+            transparent: false,
+            takes_images: false,
+            output_tokens: 4_096,
+            image_tokens: Some(1_120),
+            edit_aspect_ratio: None,
+        });
+    let routes = Routes::new(vec![Fake::new("chat").target("m")])
+        .unwrap()
+        .with_route(Purpose::ImageGenerate, vec![banana])
+        .unwrap();
+    let gateway = Gateway::new(routes).with_credits(Arc::clone(&credits));
+    let asked = paid(request(Purpose::ImageGenerate));
+    let low = MediaAsk {
+        quality: Quality::Low,
+        ..MediaAsk::default()
+    };
+
+    // An answer that counts its tokens: 20 read at $1.50 a million, and 1,120 made at $30, the
+    // price of images, dearer than text's.
+    let counted = answer(GOOGLE, "gemini-nano-banana-2.1", 20, 1_120);
+    google.script.lock().unwrap().push_back(Ok(counted));
+    let made = block_on!(gateway.make(&asked, &low)).unwrap();
+    let cost = 20 * 1_500 + 1_120 * 30_000;
+    assert_eq!(made.completion.cost.unwrap().amount, dollars(cost));
+    assert_eq!(balance(&credits), 1_000_000_000 - cost);
+
+    // One that counts none, as the Gemini API's `images/generations` answers: its receipt says
+    // the list's price of the one image made, the 1,120 tokens a 1K image counts at $30, $0.0336
+    // as Google's page says; and credits charge its hold, since the thinking Google bills beside
+    // the image goes unsaid: its words' 5 tokens at $1.50, and the tier's 4,096 made at $30.
+    let unsaid = answer(GOOGLE, "gemini-nano-banana-2.1", 0, 0);
+    google.script.lock().unwrap().push_back(Ok(unsaid));
+    let made = block_on!(gateway.make(&asked, &low)).unwrap();
+    let receipt = made.completion.cost.unwrap();
+    assert_eq!(receipt.amount, dollars(33_600_000));
+    assert!(receipt.price_list.starts_with("glave "), "{receipt:?}");
+    let held = 5 * 1_500 + 4_096 * 30_000;
+    assert_eq!(
+        balance(&credits),
+        1_000_000_000 - cost - held,
+        "never less than billed"
+    );
 }

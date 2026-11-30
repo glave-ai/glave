@@ -4,8 +4,9 @@
 //! a person's accounts are; only the models glave's price list prices are offered, and each
 //! call is charged at the list's price, since the makers say no cost. Google's, with
 //! `GLAVE_GOOGLE_KEY`, is offered, asked and priced by the ids its list names after `models/`.
+//! Each maker's own makes images, OpenAI's at the list's price and Google's at its hold.
 
-use glave_ports::testing::any_secret;
+use glave_ports::testing::{Running, any_secret};
 use glave_provider_anthropic::fake as messages;
 use glave_provider_openai::fake::{self as chat, FakeServer};
 use serde_json::{Value, json};
@@ -185,6 +186,20 @@ fn a_maker_that_can_t_be_reached_as_the_server_starts_keeps_none_of_the_others_f
     assert_eq!(offered(&api), ["gpt-6.1-sol", "gpt-unpriced-9"]);
 }
 
+/// The person's server at `place`, its own account at Google the stand-in `gemini`, asked with
+/// `key`, and its session API. Its key alone is the account: the one chat model the list
+/// prices, by the id its requests take, and never the image model the list prices too.
+fn served_at_google(place: &Place, gemini: &FakeServer, key: &str) -> (Running, Api) {
+    let env = [
+        ("GLAVE_GOOGLE_KEY", key),
+        ("GLAVE_GOOGLE_URL", gemini.url()),
+    ];
+    let (served, url, _) = serve_http_at(place, "http://127.0.0.1:9/v1", &[], &env);
+    let api = Api::new(place, &url);
+    assert_eq!(offered(&api), ["gemini-4-hydrogen"]);
+    (served, api)
+}
+
 #[test]
 fn google_is_offered_asked_and_charged_by_the_ids_its_list_names_after_models() {
     let place = place("makers-google");
@@ -194,16 +209,7 @@ fn google_is_offered_asked_and_charged_by_the_ids_its_list_names_after_models() 
     let replies = vec![gemini_models(), chat::Reply::text("From Gemini.")];
     let gemini = FakeServer::start(replies).unwrap();
     let key = any_secret();
-    let env = [
-        ("GLAVE_GOOGLE_KEY", key.as_str()),
-        ("GLAVE_GOOGLE_URL", gemini.url()),
-    ];
-    let (_served, url, _) = serve_http_at(&place, "http://127.0.0.1:9/v1", &[], &env);
-    let api = Api::new(&place, &url);
-
-    // Its key alone is the account: the one chat model the list prices, by the id its requests
-    // take, and never the image model the list prices too.
-    assert_eq!(offered(&api), ["gemini-4-hydrogen"]);
+    let (_served, api) = served_at_google(&place, &gemini, &key);
     let listed = api.call("model/list", json!({}));
     let services = &listed["result"]["models"][0]["providers"];
     assert_eq!(services, &json!(["Google"]), "{listed}");
@@ -303,4 +309,56 @@ fn the_server_s_own_openai_makes_images_through_its_images_api_at_the_list_s_pri
         asked[2].authorization.as_deref() == Some(bearer.as_str()),
         "OpenAI's key"
     );
+}
+
+#[test]
+fn the_server_s_own_google_makes_a_low_image_from_words_alone_charged_its_hold() {
+    let place = place("makers-gemini-images");
+    std::fs::create_dir_all(&place.home).unwrap();
+    let settings = "[credits]\nmonthly_limit_usd = 10\n";
+    std::fs::write(place.home.join("config.toml"), settings).unwrap();
+    choose(&place, "permissions", "\"full-access\"");
+    choose(&place, "project_memory", "\"off\"");
+    // The Gemini API's answer: the image and its model, and nothing of what it used.
+    let drawn = json!({"data": [{"b64_json": PIXEL}], "model": "gemini-nano-banana-2.1"});
+    let asked = json!({"prompt": "a red circle", "quality": "low"});
+    let gemini = FakeServer::start(vec![
+        gemini_models(),
+        chat::Reply::tool_call("call_1", "image_generate", &asked),
+        chat::Reply::Status(200, drawn.to_string()),
+        chat::Reply::text("Sketched."),
+    ])
+    .unwrap();
+    let key = any_secret();
+    let (_served, api) = served_at_google(&place, &gemini, &key);
+    let (added, said) = at_the_terminal(&place)(&["credits", "add", "1", "--reference", "o-1"]);
+    assert!(added, "{said}");
+
+    let thread = api.call("thread/start", json!({}))["result"]["thread"]["id"].clone();
+    let said = api.turn(&thread, "sketch me a red circle").concat();
+    assert!(said.contains("Sketched."), "{said}");
+    // Two answers of Gemini 4 Hydrogen, and the image at its hold, since Google says nothing of
+    // the thinking it bills beside it: the tier's 4,096 tokens made at $30 a million, and its
+    // few words at $1.50.
+    let credits = api.call("credits/get", json!({}));
+    let balance = &credits["result"]["credits"]["account"]["balance"]["nanos"];
+    let image = 1_000_000_000 - 2 * HYDROGEN - balance.as_i64().unwrap();
+    let made = 4_096 * 30_000;
+    assert!(
+        (made..made + 1_000 * 1_500).contains(&image),
+        "{image}: {credits}"
+    );
+    let asked = gemini.received();
+    assert!(
+        asked[2].line.ends_with("/images/generations"),
+        "{}",
+        asked[2].line
+    );
+    let sent = &asked[2].body;
+    assert_eq!(
+        (&sent["model"], &sent["response_format"]),
+        (&json!("gemini-nano-banana-2.1"), &json!("b64_json"))
+    );
+    let bearer = format!("Bearer {key}");
+    assert_eq!(asked[2].authorization.as_deref(), Some(bearer.as_str()));
 }

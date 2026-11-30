@@ -83,23 +83,33 @@ pub(super) async fn listing(
         })?
 }
 
-/// The image models of `listing`, a `/models` answer, that glave's image tiers name at an
-/// account of `kind`'s own API: OpenAI's GPT Image, which its list holds beside its chat models
-/// (`media.rs`); none at any other.
-pub(super) fn images(kind: ProviderKind, listing: &Value) -> Vec<CatalogModel> {
-    let data = listing.get("data").and_then(Value::as_array);
-    let named = super::media::openai_models();
-    let id_of = |model: &Value| model.get("id").and_then(Value::as_str).map(str::to_owned);
-    let listed = |id: &&str| {
-        data.into_iter()
-            .flatten()
-            .any(|m| id_of(m).as_deref() == Some(*id))
+/// The image models of `listing`, a `/models` answer, that glave's image tiers name at the
+/// service of `kind` and `url`, a maker's own API whose list holds them beside its chat models
+/// (`media.rs`): OpenAI's GPT Image, Google's Nano Banana; none at any other.
+pub(super) fn images(kind: ProviderKind, url: Option<&str>, listing: &Value) -> Vec<CatalogModel> {
+    let Some(service) = services::known(kind, url) else {
+        return Vec::new();
     };
-    let ids = named
+    let reads = services::listing(kind, url);
+    let data = listing.get("data").and_then(Value::as_array);
+    let listed = |id: &&str| {
+        let ids = data.into_iter().flatten();
+        let ids = ids.filter_map(|model| model.get("id")?.as_str());
+        ids.map(|listed| own_id(reads, listed.trim()))
+            .any(|listed| listed == *id)
+    };
+    let ids = super::media::made_at(service.name)
         .into_iter()
-        .filter(|_| kind == ProviderKind::Openai)
         .filter(listed);
     ids.map(CatalogModel::new).collect()
+}
+
+/// `id` as a list that reads as `reads` names it, by the id its service's requests take.
+fn own_id(reads: Listing, id: &str) -> &str {
+    match reads {
+        Listing::Gemini => id.strip_prefix(GEMINI_PREFIX).unwrap_or(id),
+        Listing::Plain => id,
+    }
 }
 
 /// The models of `listing`, a `/models` answer, that glave offers for an account at `kind` and
@@ -113,11 +123,7 @@ pub(super) fn offered(kind: ProviderKind, url: Option<&str>, listing: &Value) ->
     let mut listed: Vec<(i64, &str, &Value)> = data
         .iter()
         .filter_map(|model| {
-            let id = model.get("id")?.as_str()?.trim();
-            let id = match reads {
-                Listing::Gemini => id.strip_prefix(GEMINI_PREFIX).unwrap_or(id),
-                Listing::Plain => id,
-            };
+            let id = own_id(reads, model.get("id")?.as_str()?.trim());
             let printable = !id.chars().any(|c| c.is_control() || c.is_whitespace());
             let usable = !id.is_empty()
                 && id.len() <= LONGEST_ID
@@ -231,13 +237,38 @@ mod tests {
             {"id": "gpt-image-2.6-flare", "created": 2},
             {"id": "gpt-image-1.5", "created": 1},
         ]});
-        let kept = |kind| images(kind, &listing).into_iter().map(|m| m.id);
+        let kept = |kind, url| images(kind, url, &listing).into_iter().map(|m| m.id);
         assert_eq!(
-            kept(ProviderKind::Openai).collect::<Vec<_>>(),
+            kept(ProviderKind::Openai, None).collect::<Vec<_>>(),
             ["gpt-image-2.6-flare"]
         );
         assert_eq!(ids(ProviderKind::Openai, &listing), ["gpt-6-luna"]);
-        assert_eq!(kept(ProviderKind::Compatible).count(), 0, "OpenAI's alone");
+        assert_eq!(
+            kept(ProviderKind::Compatible, None).count(),
+            0,
+            "a maker's alone"
+        );
+    }
+
+    #[test]
+    fn google_s_catalog_keeps_the_nano_banana_its_list_shows_by_its_bare_id() {
+        let listing = json!({"data": [
+            {"id": "models/gemini-4-hydrogen"},
+            {"id": "models/gemini-nano-banana-2.1"},
+            {"id": "models/gemini-3.1-flash-image"},
+        ]});
+        let gemini = Some("https://generativelanguage.googleapis.com/v1beta/openai");
+        let kept = |url| -> Vec<String> {
+            let kept = images(ProviderKind::Compatible, url, &listing).into_iter();
+            kept.map(|m| m.id).collect()
+        };
+        assert_eq!(
+            kept(gemini),
+            ["gemini-nano-banana-2.1"],
+            "the one its tier names"
+        );
+        let elsewhere = Some("https://api.deepinfra.com/v1/openai");
+        assert_eq!(kept(elsewhere), Vec::<String>::new());
     }
 
     #[test]
