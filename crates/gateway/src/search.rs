@@ -1,9 +1,9 @@
 //! Web search through the gateway (`specs/gateway.md`, "Web search"): one service the server's
-//! settings name, reached with a key only the server holds, each search at the service's flat
-//! price for one. Where credits are kept, each search that says whose work it is holds that
-//! price before it is sent and is charged after, as `search`: at the cost the service reports,
-//! else at its price; one the service refused, at nothing, as a refused search is not billed;
-//! one sent and never answered, at its hold.
+//! settings name, reached with a key only the server holds, each search at the price for one
+//! the server's settings or glave's price list say. Where credits are kept, each search that
+//! says whose work it is holds that price before it is sent and is charged after, as `search`:
+//! at the cost the service reports, else at its price; one the service refused, at nothing, as
+//! a refused search is not billed; one sent and never answered, at its hold.
 
 use std::fmt;
 use std::sync::Arc;
@@ -34,7 +34,8 @@ static WHOLE: Price = Price {
 pub struct WebSearch {
     /// What searches, holding the key.
     pub handle: Arc<dyn Model>,
-    /// What one search costs, in dollars: what each holds where credits are kept.
+    /// What one search costs, in dollars, as [`crate::PriceList::search_price`] says: what each
+    /// holds where credits are kept.
     pub price: Money,
 }
 

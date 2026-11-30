@@ -1,18 +1,23 @@
 //! Web search through the gateway (`specs/gateway.md`, "Web search"): served only where the
-//! server has a search service, and, where credits are kept, each search held at the service's
-//! price for one and charged as `search`; refused with a sentence when the balance can't pay.
+//! server has a search service, and, where credits are kept, each search held at its price for
+//! one, the server's own else glave's list's, and charged as `search`; refused with a sentence
+//! when the balance can't pay.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use glave_event::{Body, CostKind, Principal};
-use glave_gateway::{Gateway, Routes, WebSearch};
+use glave_gateway::{Gateway, PriceList, Routes, WebSearch};
+use glave_ports::settings::PriceEntry;
 use glave_ports::testing::FaultyLog;
 use glave_ports::{EventLog as _, ModelProvider, ProviderError, Purpose, Scope, SearchAsk, Unpaid};
 
 use crate::support::{Fake, balance, block_on, dollars, funded_on, org, paid, person, request};
 
-/// What one search costs in the tests: half a cent.
+/// Brave's search, as the price list names it.
+const BRAVE: &str = "api.search.brave.com";
+
+/// What one search at Brave costs, as glave's list says: half a cent, $5 for 1,000.
 const PRICE: i64 = 5_000_000;
 
 fn ask() -> SearchAsk {
@@ -22,13 +27,18 @@ fn ask() -> SearchAsk {
     }
 }
 
-/// A gateway searching through `fake` at [`PRICE`] a search.
-fn searching(fake: &Arc<Fake>) -> Gateway {
+/// A gateway searching through `fake` at what `prices` say a search at Brave costs.
+fn searching_at(fake: &Arc<Fake>, prices: &PriceList) -> Gateway {
     let routes = Routes::new(vec![Fake::new("chat").target("m")]).unwrap();
     Gateway::new(routes).with_search(Some(WebSearch {
         handle: Arc::clone(fake) as Arc<dyn glave_gateway::Model>,
-        price: dollars(PRICE),
+        price: prices.search_price(BRAVE).unwrap(),
     }))
+}
+
+/// A gateway searching through `fake` at glave's own price for a search at Brave.
+fn searching(fake: &Arc<Fake>) -> Gateway {
+    searching_at(fake, &PriceList::built_in().unwrap())
 }
 
 /// Each charge's kind and amount in `log`'s credits ledger, in order.
@@ -109,4 +119,21 @@ fn a_search_refused_is_charged_nothing_and_one_left_unanswered_its_price() {
     let gateway = searching(&Fake::failing("search", silent)).with_credits(Arc::clone(&credits));
     assert!(block_on!(gateway.search(&paid(request(Purpose::WebSearch)), &ask())).is_err());
     assert_eq!(balance(&credits), PRICE * 3, "it may have been billed");
+}
+
+#[test]
+fn a_search_is_charged_at_the_server_s_own_price_where_its_settings_set_one() {
+    // As `[[prices]]` in the server's own settings writes it: a cent a search.
+    let own: PriceEntry = toml::from_str(
+        "service = \"api.search.brave.com\"\nmodel = \"search\"\nper_request = \"0.01\"\n\
+         date = \"2026-11-29\"\npage = \"https://example.com/pricing\"",
+    )
+    .unwrap();
+    let prices = PriceList::built_in().unwrap().under(vec![own]).unwrap();
+    let log = FaultyLog::default();
+    let credits = funded_on(&log, PRICE * 4);
+    let gateway = searching_at(&Fake::new("search"), &prices).with_credits(Arc::clone(&credits));
+    block_on!(gateway.search(&paid(request(Purpose::WebSearch)), &ask())).unwrap();
+    assert_eq!(charges(&log), [(CostKind::Search, PRICE * 2)]);
+    assert_eq!(balance(&credits), PRICE * 2);
 }

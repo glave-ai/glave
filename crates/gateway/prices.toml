@@ -1,8 +1,10 @@
 # glave's own price list (specs/gateway.md, "Prices"): what each model costs at each maker Glave
-# Cloud pays directly, as the maker's own page says. Built into glave, never fetched.
+# Cloud pays directly, and what a search costs, as each one's own page says. Built into glave,
+# never fetched.
 #
-# An entry is a service, as receipts name it, and a model, by its own id at that service. Prices
-# are US dollars per million tokens, written as decimal text so they are read exactly:
+# An entry is a service, as receipts name it, and a model, by its own id at that service, or
+# `search` at a service that serves no model. Prices are US dollars per million tokens, or per
+# request, written as decimal text so they are read exactly:
 #   input, output                 every entry that isn't priced per request alone
 #   cache_read, cache_write       where billed apart; a cache write at the price of the
 #                                 maker's shortest cache (Anthropic's five minutes, OpenAI's 30)
@@ -635,3 +637,13 @@ input = "0.10"
 output = "0.32"
 date = "2026-11-24"
 page = "https://deepinfra.com/pricing"
+
+# Brave's Search API, glave's web search: its Search plan bills $5 for 1,000 searches, and none
+# it refused, a rate limit's among them.
+
+[[prices]]
+service = "api.search.brave.com"
+model = "search"
+per_request = "0.005"
+date = "2026-11-14"
+page = "https://brave.com/search/api/"
