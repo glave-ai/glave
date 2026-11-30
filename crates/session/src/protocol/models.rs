@@ -35,7 +35,11 @@ pub struct ModelInfo {
     /// Whether it reads images.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<bool>,
-    /// What its tokens cost at the first of its providers.
+    /// What its tokens are priced at where a call goes: at the first of its providers, or
+    /// where credits are kept the first that has a price, by the payer's settings, else glave's
+    /// price list, else that service's catalog. Where a service reports what a call cost
+    /// (OpenRouter), receipts and credits take that cost, and this price sets only what is held
+    /// before the call. None for a model on this computer that nothing prices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<TokenPrice>,
     /// How it reasons, when it can: the levels of effort it offers, in its provider's names,

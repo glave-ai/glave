@@ -887,7 +887,13 @@ export type ModelInfo = {
    * provider's, else written from its id as its maker writes it.
    */
   readonly name: string;
-  /** What its tokens cost at the first of its providers. */
+  /**
+   * What its tokens are priced at where a call goes: at the first of its providers, or
+   * where credits are kept the first that has a price, by the payer's settings, else glave's
+   * price list, else that service's catalog. Where a service reports what a call cost
+   * (OpenRouter), receipts and credits take that cost, and this price sets only what is held
+   * before the call. None for a model on this computer that nothing prices.
+   */
   readonly price?: TokenPrice | null;
   /**
    * The services that run it, in a person's words (`OpenRouter`, `Anthropic`, a server's

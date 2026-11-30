@@ -108,7 +108,7 @@ impl<'c> Gathered<'c> {
             let target = free_if_here(prices.priced(target), &endpoint);
             // Where people pay for what they use, no call to a model no one can price is sent,
             // so none is offered; and an account read before keeps a model at its service.
-            let unpriced = lineup.credits && target.price.is_none();
+            let unpriced = lineup.credits && target.held_price().is_none();
             if unpriced || self.about.contains_key(&target.name) {
                 continue;
             }

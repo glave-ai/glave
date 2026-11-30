@@ -47,6 +47,23 @@ pub(crate) fn free_if_here(target: Target, endpoint: &Endpoint) -> Target {
     }
 }
 
+/// What `model/list` says the model `group` serves costs: the price of the target a call goes
+/// to, the first, or with `credits` kept the first whose price can be held, as the gateway
+/// passes over one whose can't ([`Target::held_price`]). None for a model on this computer
+/// that nothing else prices: its $0 is for its receipts alone, since a server here may pass
+/// calls on to one that charges.
+pub(crate) fn listed_price<'t>(group: &[&'t Target], credits: bool) -> Option<&'t Price> {
+    let goes_to = if credits {
+        group.iter().find(|target| target.held_price().is_some())
+    } else {
+        group.first()
+    };
+    goes_to?
+        .price
+        .as_ref()
+        .filter(|price| **price != free_here())
+}
+
 /// `target`, a router that keeps to a person's filters among the providers its catalog says
 /// serve its model, `router`, when `provider` is OpenRouter.
 pub(crate) fn routing_if_router(target: Target, provider: &str, router: Router) -> Target {
@@ -285,7 +302,7 @@ fn models(gateway: &Gateway, priced_only: bool) -> impl Iterator<Item = Vec<&Tar
         )
     });
     let grouped = grouped.filter(move |group: &Vec<&Target>| {
-        !priced_only || group.iter().any(|target| target.price.is_some())
+        !priced_only || group.iter().any(|target| target.held_price().is_some())
     });
     main.into_iter().chain(grouped)
 }
@@ -493,11 +510,12 @@ pub(crate) mod tests {
         assert_eq!(elsewhere.routes().targets(Purpose::Main)[0].price, None);
     }
 
-    #[test]
-    fn the_payer_s_own_price_prices_a_model_nothing_else_does() {
-        let big = glave_ports::settings::PriceEntry {
-            service: "openrouter".into(),
-            model: "big".into(),
+    /// The payer's own price for `model` at `service`, as `[[prices]]` in their settings
+    /// writes one: $1 a million tokens in, $2 out.
+    pub(crate) fn payer_s(service: &str, model: &str) -> glave_ports::settings::PriceEntry {
+        glave_ports::settings::PriceEntry {
+            service: service.into(),
+            model: model.into(),
             input: Some(Nanos::new(1_000_000_000)),
             output: Some(Nanos::new(2_000_000_000)),
             cache_read: None,
@@ -508,7 +526,12 @@ pub(crate) mod tests {
             long: None,
             date: jiff::civil::date(2026, 11, 24),
             page: "https://example.com/pricing".into(),
-        };
+        }
+    }
+
+    #[test]
+    fn the_payer_s_own_price_prices_a_model_nothing_else_does() {
+        let big = payer_s("openrouter", "big");
         let prices = PriceList::built_in().unwrap().under(vec![big]).unwrap();
         let endpoint = endpoint();
         let constraints = Constraints::default();

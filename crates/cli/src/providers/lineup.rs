@@ -20,7 +20,7 @@ use glave_session::Models;
 use glave_session::protocol::ModelInfo;
 
 use crate::config::Endpoint;
-use crate::gateway::{Allowed, gateway, offered, routing_if_router};
+use crate::gateway::{Allowed, gateway, listed_price, offered, routing_if_router};
 use crate::model::Model;
 use crate::setup::Setup;
 
@@ -306,8 +306,8 @@ pub(crate) fn endpoint(choices: &Choices) -> anyhow::Result<Option<Endpoint>> {
 
 impl Lineup {
     /// The entry for the model `group` serves, each of its targets described by its own
-    /// service's card, `about` says which, or another's of the same model, and with who serves
-    /// it through the first that is a router.
+    /// service's card, `about` says which, or another's of the same model, with who serves it
+    /// through the first that is a router, and at the price of the target a call goes to.
     fn described(
         &self,
         group: &[&Target],
@@ -329,7 +329,11 @@ impl Lineup {
         let id = first.map_or("", |target| target.model.as_str());
         let entry = self.entries.iter().find(|entry| entry.id.trim() == id);
         let name = entry.and_then(|e| e.name.as_deref());
-        describe::info(id, &cards, providers, name, first.copied(), routed)
+        let price = listed_price(group, self.credits).map(describe::per_token);
+        ModelInfo {
+            price,
+            ..describe::info(id, &cards, providers, name, first.copied(), routed)
+        }
     }
 }
 
