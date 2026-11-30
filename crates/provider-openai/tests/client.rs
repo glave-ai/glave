@@ -210,7 +210,7 @@ mod over_http {
         assert_eq!(
             (made.images_in, made.completion.cost),
             (0, None),
-            "the list prices it per image made"
+            "nothing it used, which credits charge at its hold"
         );
         let received = server.received();
         assert_eq!(received[0].line, "POST /v1/images/generations");
@@ -219,8 +219,12 @@ mod over_http {
             (&sent["aspect_ratio"], &sent["response_format"]),
             (&json!("16:9"), &json!("b64_json"))
         );
+        assert_eq!(sent["extra_body"], json!({"aspect_ratio": "16:9"}));
         let bearer = format!("Bearer {key}");
-        assert_eq!(received[0].authorization.as_deref(), Some(bearer.as_str()));
+        assert!(
+            received[0].authorization.as_deref() == Some(bearer.as_str()),
+            "Google's key, as a bearer token"
+        );
     }
 
     #[test]

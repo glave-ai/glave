@@ -25,6 +25,8 @@ use crate::wire::sort_name;
 mod gemini;
 mod openai;
 
+pub use gemini::GEMINI;
+
 /// The largest answer read: a few images of several megapixels, in base64.
 const MOST_ANSWER: usize = 128 << 20;
 
@@ -103,10 +105,10 @@ impl OpenAiCompatible {
     ) -> Result<Made, ProviderError> {
         // A maker's own answer says what the call used as OpenAI's Images API does, if at all,
         // and no cost.
-        let own = self.provider == "openai" || self.provider == gemini::GEMINI;
+        let own = self.provider == "openai" || self.provider == GEMINI;
         let (url, body) = match self.provider.as_str() {
             "openai" => openai::request(&self.base, request, ask)?,
-            gemini::GEMINI => gemini::request(&self.base, request, ask)?,
+            GEMINI => gemini::request(&self.base, request, ask)?,
             _ => {
                 let body = serde_json::to_vec(&images_request(request, ask)?);
                 let body = body.map_err(|e| not_encoded(&e))?;

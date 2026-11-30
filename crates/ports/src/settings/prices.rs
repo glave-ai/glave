@@ -34,10 +34,6 @@ pub struct PriceEntry {
     /// Image tokens out, for a model the maker bills by the image token.
     #[serde(default, deserialize_with = "dollars")]
     pub image_output: Option<Nanos>,
-    /// One image made, at the size glave's tier asks for, as the maker's page says it beside
-    /// its token prices: what an answer that counts no tokens is priced and charged at.
-    #[serde(default, deserialize_with = "dollars")]
-    pub per_image: Option<Nanos>,
     /// One request, where there is a price for one.
     #[serde(default, deserialize_with = "dollars")]
     pub per_request: Option<Nanos>,
@@ -194,12 +190,6 @@ mod tests {
         assert!(
             checked(r#""image_input": "8", "image_output": "30","#, page).is_err(),
             "images in without text in"
-        );
-        let banana = r#""input": "1.50", "image_output": "30", "per_image": "0.0336","#;
-        assert_eq!(checked(banana, page), Ok(()));
-        assert!(
-            checked(r#""per_image": "0.0336","#, page).is_err(),
-            "a price per image beside the tokens', never alone"
         );
         assert!(checked(r#""input": "1","#, page).is_err(), "no output");
         assert!(checked("", page).is_err(), "nothing priced");

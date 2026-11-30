@@ -26,9 +26,6 @@ pub struct Price {
     /// answer is priced at where that is dearer than text, since its answer is its images and no
     /// provider glave reaches reports image tokens out apart from text.
     pub(crate) image_output_per_mtok: Option<Nanos>,
-    /// One image made, for an image model whose maker says a price per image beside its token
-    /// prices: what its answer is priced and charged at when it counts no tokens.
-    pub(crate) per_image: Option<Nanos>,
     /// What each call costs besides its tokens.
     pub(crate) per_request: Nanos,
 }
@@ -62,7 +59,6 @@ impl Price {
             long: None,
             image_input_per_mtok: None,
             image_output_per_mtok: None,
-            per_image: None,
             per_request: Nanos::ZERO,
         }
     }
@@ -111,25 +107,12 @@ impl Price {
         tokens.saturating_add(self.per_request.max(Nanos::ZERO))
     }
 
-    /// What `images` made cost at its price for each, its price per request included: none
-    /// where it has no price per image.
-    pub(crate) fn images_nanos(&self, images: u64) -> Option<Nanos> {
-        let each = self.per_image?.get().max(0);
-        let made = each.saturating_mul(i64::try_from(images).unwrap_or(i64::MAX));
-        Some(Nanos::new(made).saturating_add(self.per_request.max(Nanos::ZERO)))
-    }
-
     /// The cost of `counts`, `images_in` of them images sent in, as `model.responded` records
     /// it.
     pub(crate) fn cost(&self, counts: &TokenCounts, images_in: u64) -> Cost {
-        self.cost_of(self.nanos(counts, images_in))
-    }
-
-    /// `nanos` of its currency at this price, as `model.responded` records a cost.
-    pub(crate) fn cost_of(&self, nanos: Nanos) -> Cost {
         Cost {
             amount: Money {
-                nanos,
+                nanos: self.nanos(counts, images_in),
                 currency: self.currency,
             },
             price_list: self.list.clone(),
@@ -287,16 +270,6 @@ mod tests {
             search.nanos(&TokenCounts::default(), 0),
             Nanos::new(5_000_000)
         );
-        assert_eq!(
-            gpt_image.images_nanos(1),
-            None,
-            "priced by its tokens alone"
-        );
-        let banana = Price {
-            per_image: Some(Nanos::new(33_600_000)),
-            ..gpt_image
-        };
-        assert_eq!(banana.images_nanos(2), Some(Nanos::new(67_200_000)));
     }
 
     proptest::proptest! {

@@ -29,6 +29,11 @@ pub struct Tier {
     pub edit_aspect_ratio: Option<String>,
 }
 
+/// Whether `target` takes images sent in with a media call: an edit's image, references.
+pub(crate) fn takes_images(target: &Target) -> bool {
+    target.tier.as_deref().is_some_and(|tier| tier.takes_images)
+}
+
 /// The targets of `route` a media call, `request` asking `ask`, may go to, in order: its tier's
 /// that can honour it, else every other that can; refused when none can.
 pub(crate) fn chosen(
@@ -38,11 +43,9 @@ pub(crate) fn chosen(
 ) -> Result<Vec<Target>, ProviderError> {
     let purpose = request.purpose;
     let sends_images = purpose == Purpose::ImageEdit || !request.files.is_empty();
-    let can = |target: &Target, does: fn(&Tier) -> bool| target.tier.as_deref().is_some_and(does);
-    let takes_images = |target: &Target| can(target, |tier| tier.takes_images);
+    let clear = |target: &Target| target.tier.as_deref().is_some_and(|tier| tier.transparent);
     let able = |target: &&Target| {
-        (!ask.transparent || can(target, |tier| tier.transparent))
-            && (!sends_images || takes_images(target))
+        (!ask.transparent || clear(target)) && (!sends_images || takes_images(target))
     };
     let own = |target: &&Target| {
         target

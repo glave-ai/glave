@@ -214,8 +214,13 @@ fn the_gemini_api_is_asked_an_image_from_its_prompt_alone_in_base64() {
             "n": 1,
             "aspect_ratio": "16:9",
             "response_format": "b64_json",
-        })
+            "extra_body": {"aspect_ratio": "16:9"},
+        }),
+        "the shape at the top, as the OpenAI SDKs send it, and in `extra_body`, as the docs do"
     );
+    let (_, body) = gemini::request(BASE, &request, &MediaAsk::default()).unwrap();
+    let unshaped: Value = serde_json::from_slice(&body).unwrap();
+    assert!(unshaped.get("extra_body").is_none() && unshaped.get("aspect_ratio").is_none());
     let clear = MediaAsk {
         transparent: true,
         ..MediaAsk::default()

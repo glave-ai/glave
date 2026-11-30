@@ -3,10 +3,11 @@
 //! prompt alone, so a call that sends images in, or asks for a transparent background, is
 //! refused rather than sent past what it would silently drop. It takes OpenRouter's fields for
 //! the rest: `model`, `prompt`, `n`, and the shape as `aspect_ratio`, beside `response_format`.
-//! Its answer is each image in base64, and says nothing of what the call used, which the gateway
-//! prices per image made from glave's list. (Google's OpenAI compatibility docs, read
-//! 2026-11-30: <https://aistudio.google.com/docs/openai>, "Generate an image" and its
-//! `extra_body` options.)
+//! The docs list `aspect_ratio` among the `extra_body` options and their REST example sends that
+//! object as it is, while the OpenAI SDKs merge it into the body, so it goes both ways, and the
+//! field that doesn't hold is ignored unsaid. Its answer is each image in base64, and says
+//! nothing of what the call used. (Google's OpenAI compatibility docs, read 2026-11-30:
+//! <https://aistudio.google.com/docs/openai>, "Generate an image" and its `extra_body` options.)
 
 use glave_ports::auth::not_encoded;
 use glave_ports::{Failure, MediaAsk, ModelRequest, ProviderError};
@@ -14,8 +15,8 @@ use serde::Serialize;
 
 use super::{ImagesRequest, images_request};
 
-/// The service glave names the Gemini API by, as its host.
-pub(super) const GEMINI: &str = "generativelanguage.googleapis.com";
+/// The service glave names the Gemini API by: its host.
+pub const GEMINI: &str = "generativelanguage.googleapis.com";
 
 /// The request, as the Gemini API's `images/generations` takes it.
 #[derive(Debug, Serialize)]
@@ -24,6 +25,14 @@ struct GeminiRequest<'a> {
     request: ImagesRequest<'a>,
     /// Each image in base64, as glave reads it, never a link to fetch.
     response_format: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extra_body: Option<Extra<'a>>,
+}
+
+/// The Gemini options the docs list in `extra_body`, as their REST example sends them.
+#[derive(Debug, Serialize)]
+struct Extra<'a> {
+    aspect_ratio: &'a str,
 }
 
 /// Where `request`, `ask` beside it, goes under `base`, and its body; refused for one that sends
@@ -42,9 +51,11 @@ pub(super) fn request(
                 .to_owned(),
         });
     }
+    let extra_body = (ask.aspect_ratio.as_deref()).map(|aspect_ratio| Extra { aspect_ratio });
     let sent = GeminiRequest {
         request,
         response_format: "b64_json",
+        extra_body,
     };
     let body = serde_json::to_vec(&sent).map_err(|e| not_encoded(&e))?;
     Ok((format!("{base}/images/generations"), body))

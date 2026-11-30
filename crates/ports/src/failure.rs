@@ -65,6 +65,16 @@ impl ProviderError {
         !matches!(self, Self::AfterOutput(_)) && self.failure().is_transient()
     }
 
+    /// Whether another service may serve what this one failed: a failure that may pass, or a
+    /// model this one doesn't have (a 404, or its own words for that), which made and billed
+    /// nothing. Never once output came. Asking the same service again would fail the same way,
+    /// so the harness never does ([`Self::is_transient`]).
+    pub fn passes_on(&self) -> bool {
+        let failure = self.failure();
+        !matches!(self, Self::AfterOutput(_))
+            && (failure.is_transient() || failure == Failure::UnknownModel)
+    }
+
     /// Whether the request may have reached its provider and found no answer that could be
     /// read: silence past the timeout, a broken connection, an answer not as it should be. Not
     /// a refusal the provider answered with, before its answer or inside it with no output,
@@ -199,6 +209,32 @@ mod tests {
             !broke.is_transient(),
             "asking again would repeat what was shown"
         );
+        assert!(!broke.passes_on(), "nor would another service");
+    }
+
+    #[test]
+    fn a_model_a_service_does_not_have_passes_on_to_another_but_is_never_asked_again() {
+        let not_found = ProviderError::Http {
+            status: 404,
+            body: "models/gemini-nano-banana-2.1 is not found for API version v1beta".into(),
+        };
+        let unknown = ProviderError::Http {
+            status: 400,
+            body: "The model `gpt-x` does not exist".into(),
+        };
+        for missing in [not_found, unknown] {
+            assert!(missing.passes_on() && !missing.is_transient(), "{missing}");
+        }
+        let refused = ProviderError::Http {
+            status: 400,
+            body: "Your request was rejected by the safety system.".into(),
+        };
+        assert!(!refused.passes_on(), "another would refuse it too");
+        let overloaded = ProviderError::Http {
+            status: 529,
+            body: "Overloaded".into(),
+        };
+        assert!(overloaded.passes_on());
     }
 
     #[test]

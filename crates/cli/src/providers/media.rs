@@ -3,8 +3,8 @@
 //! its own there that lists the model (Google's for Nano Banana, OpenAI's for GPT Image), then
 //! through OpenRouter's image API, by the first OpenRouter account the lineup reads (the server's
 //! own, else the person's). A tier whose model OpenAI doesn't make has one of OpenAI's standing
-//! in for it, after every other. A tool with none of them is not offered, nor editing with none
-//! that takes images in.
+//! in for it, after every other. A tool with none of them is not offered, and the gateway offers
+//! editing only where one takes images in.
 
 use std::sync::Arc;
 
@@ -15,12 +15,7 @@ use glave_ports::{Purpose, Quality};
 use serde_json::{Map, Value};
 
 use super::describe::service_name;
-
-/// OpenAI's own API, as receipts and glave's price list name it.
-const OPENAI: &str = "openai";
-
-/// The Gemini API, as receipts and glave's price list name it (`services.rs`).
-const GOOGLE: &str = "generativelanguage.googleapis.com";
+use super::services::{GOOGLE, OPENAI};
 
 /// One tier as the server's settings give it by default: its model at OpenRouter, what it is
 /// sent there beside each call, whether it makes a transparent background, the most tokens of
@@ -94,11 +89,12 @@ const fn gpt_image(
 /// $8 and $30 for the rest: OpenAI's pricing page, read 2026-11-29). At Google's own API, the
 /// Gemini API's `images/generations`, Nano Banana takes a prompt alone and nothing else glave
 /// sends, its size its own default, 1K (Google's OpenAI compatibility docs, read 2026-11-30),
-/// and its answer counts no tokens, so each image is priced and charged at the list's price for
-/// one at 1K. Their most output tokens, what a call's hold counts, from the providers' own pages
-/// (2026-11-12): Nano Banana 2.1 makes a 1K image in 1,120 tokens and bills its thinking too, at
-/// a quarter of the image rate, so 4,096 at the image rate leaves room for about 11,900 of
-/// thinking; GPT Image at quality high makes a standard size in at most 6,240 tokens, and at low
+/// and its answer counts no tokens, so where credits are kept it is charged its hold, the worst
+/// case for one image and its thinking. Their most output tokens, what a call's hold counts,
+/// from the providers' own pages (2026-11-12): Nano Banana 2.1 makes a 1K image in 1,120 tokens
+/// and bills its thinking too, at a quarter of the image rate, so 4,096 at the image rate leaves
+/// room for about 11,900 of thinking; the real call with the owner's key measures what Google
+/// bills for one at the Gemini API, and tightens its 4,096 to that. GPT Image at quality high makes a standard size in at most 6,240 tokens, and at low
 /// in at most 408; at max, nothing is documented, and its largest image, 8,294,400 pixels, is
 /// 32,906 tokens at high's rate, so twice that.
 const IMAGES: [Default; 3] = [
@@ -152,12 +148,10 @@ const IMAGES: [Default; 3] = [
     },
 ];
 
-/// A target serving one of the image tiers, where it comes among the tier's, and whether it
-/// takes images sent in, so edits it can't make never go to it.
+/// A target serving one of the image tiers, and where it comes among the tier's.
 pub(super) struct Serving {
     quality: Quality,
     place: Place,
-    takes_images: bool,
     target: Target,
 }
 
@@ -166,7 +160,6 @@ fn serving(place: Place, target: Target, tier: Tier) -> Serving {
     Serving {
         quality: tier.quality,
         place,
-        takes_images: tier.takes_images,
         target: target.in_tier(tier),
     }
 }
@@ -249,7 +242,7 @@ pub(super) fn at_maker(
 }
 
 /// The media tools' routes: each image tool's the tiers `serving` serves, those the policy
-/// allows, lowest first, each tier's in their places; an edit's only those that take images in.
+/// allows, lowest first, each tier's in their places.
 pub(super) fn routes(
     serving: impl IntoIterator<Item = Serving>,
     constraints: &Constraints,
@@ -258,16 +251,14 @@ pub(super) fn routes(
         |each: &Serving| check_model(&each.target.name, &Source::Default, constraints).is_ok();
     let mut tiers: Vec<Serving> = serving.into_iter().filter(allowed).collect();
     tiers.sort_by_key(|each| (each.quality, each.place));
-    let editing = tiers.iter().filter(|each| each.takes_images);
-    let editing: Vec<Target> = editing.map(|each| each.target.clone()).collect();
-    let making: Vec<Target> = tiers.into_iter().map(|each| each.target).collect();
-    [
-        (Purpose::ImageGenerate, making),
-        (Purpose::ImageEdit, editing),
-    ]
-    .into_iter()
-    .filter(|(_, targets)| !targets.is_empty())
-    .collect()
+    let tiers: Vec<Target> = tiers.into_iter().map(|each| each.target).collect();
+    if tiers.is_empty() {
+        return Vec::new();
+    }
+    [Purpose::ImageGenerate, Purpose::ImageEdit]
+        .into_iter()
+        .map(|purpose| (purpose, tiers.clone()))
+        .collect()
 }
 
 #[cfg(test)]

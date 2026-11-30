@@ -532,24 +532,17 @@ fn the_server_s_own_google_makes_low_images_first_from_words_alone() {
     let keys = ["GLAVE_GOOGLE_KEY", "GLAVE_OPENAI_KEY"];
     three.makers = services::makers(&|name| keys.contains(&name).then(any_secret));
     let built = three.build(&[], &catalogs).unwrap();
-    let routed = [
-        "openrouter/google/gemini-nano-banana-2.1",
-        "openai/gpt-image-1-mini",
-        "openrouter/openai/gpt-image-2.6-flare",
-        "openrouter/openai/gpt-image-2.6-sunburst",
-    ];
-    let mut making = vec!["generativelanguage.googleapis.com/gemini-nano-banana-2.1"];
-    making.extend(routed);
     assert_eq!(
         image_targets(&built),
-        making,
+        [
+            "generativelanguage.googleapis.com/gemini-nano-banana-2.1",
+            "openrouter/google/gemini-nano-banana-2.1",
+            "openai/gpt-image-1-mini",
+            "openrouter/openai/gpt-image-2.6-flare",
+            "openrouter/openai/gpt-image-2.6-sunburst",
+        ],
         "Google's own, then OpenRouter's, then OpenAI's standing in"
     );
     let gateway = built.gateway.as_ref().unwrap();
-    let edits = gateway.routes().targets(Purpose::ImageEdit).iter();
-    let edits: Vec<&str> = edits.map(|target| target.name.as_str()).collect();
-    assert_eq!(
-        edits, routed,
-        "an edit never goes to Google's, a prompt alone"
-    );
+    assert!(gateway.serves(Purpose::ImageEdit), "by the others, priced");
 }

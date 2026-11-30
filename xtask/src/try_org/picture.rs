@@ -37,8 +37,8 @@ pub(crate) fn from_openai() -> Value {
 }
 
 /// The answer to the Gemini API's `POST /images/generations`: the same picture and its model,
-/// and nothing of what it used, as Google's answer says nothing, so glave's list prices it per
-/// image made.
+/// and nothing of what it used, as Google's answer says nothing, so a glave that keeps credits
+/// charges it its hold, as its receipt says.
 pub(crate) fn from_google() -> Value {
     json!({
         "data": [{"b64_json": STANDARD.encode(png())}],

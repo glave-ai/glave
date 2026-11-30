@@ -10,18 +10,16 @@ use glave_ports::{
 
 use super::*;
 
-/// The names of `routes`' targets that make an image, after checking an edit's are the same but
-/// those that take a prompt alone, Google's.
+/// The names of `routes`' targets, each image tool's alike.
 fn names(routes: &[(Purpose, Vec<Target>)]) -> Vec<String> {
-    let names = |purpose: Purpose| -> Vec<String> {
-        let route = routes.iter().find(|(each, _)| *each == purpose);
-        let targets = route.map_or(&[][..], |(_, targets)| targets.as_slice());
-        targets.iter().map(|t| t.name.clone()).collect()
+    let purposes: Vec<Purpose> = routes.iter().map(|(purpose, _)| *purpose).collect();
+    assert_eq!(purposes, [Purpose::ImageGenerate, Purpose::ImageEdit]);
+    let [(_, generate), (_, edit)] = routes else {
+        panic!("{purposes:?}");
     };
-    let generating = names(Purpose::ImageGenerate);
-    let mut editable = generating.clone();
-    editable.retain(|name| !name.starts_with(GOOGLE));
-    assert_eq!(names(Purpose::ImageEdit), editable);
+    let names = |targets: &[Target]| targets.iter().map(|t| t.name.clone()).collect();
+    let generating: Vec<String> = names(generate);
+    assert_eq!(generating, names(edit));
     generating
 }
 
@@ -168,20 +166,14 @@ fn google_s_own_api_serves_low_first_then_openrouter_then_openai_s_stand_in() {
     );
     let mut first = vec!["generativelanguage.googleapis.com/gemini-nano-banana-2.1"];
     first.extend(AT_OPENAI_AND_OPENROUTER);
-    assert_eq!(
-        names(&all),
-        first,
-        "Google's at low before the rest; an edit's the same but for Google's, a prompt alone"
-    );
+    assert_eq!(names(&all), first, "Google's at low before the rest");
     let banana = all[0].1.first().and_then(|t| t.price.as_ref()).unwrap();
     assert!(banana.list.starts_with("glave "), "{}", banana.list);
     assert_eq!(banana.input_per_mtok, Nanos::new(1_500_000_000));
 
-    // Google's alone makes images and edits none, so offers no edit.
-    let alone = at_maker(&handle(), GOOGLE, Some(&gemini()), &prices);
-    let alone = routes(alone, &Constraints::default());
-    let purposes: Vec<Purpose> = alone.iter().map(|(purpose, _)| *purpose).collect();
-    assert_eq!(purposes, [Purpose::ImageGenerate]);
+    // Google's alone makes images and edits none, so the gateway offers no edit.
+    let alone = making(at_maker(&handle(), GOOGLE, Some(&gemini()), &prices));
+    assert!(alone.serves(Purpose::ImageGenerate) && !alone.serves(Purpose::ImageEdit));
     assert!(
         at_maker(&handle(), GOOGLE, None, &prices).is_empty(),
         "unlisted"

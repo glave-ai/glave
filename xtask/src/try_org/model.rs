@@ -18,7 +18,7 @@
 //! maker's do, so glave's list prices them. Under [`GOOGLE`] it answers as the Gemini API's
 //! OpenAI-compatible endpoint the same way, its models listed as Google lists them, each id
 //! after `models/`, and its `images/generations` with the same picture and nothing of what it
-//! used, as Google's answers say nothing, so glave's list prices it per image.
+//! used, as Google's answers say nothing, so a glave that keeps credits charges it its hold.
 
 use glave_ports::testing::{FakeHttp, Received};
 use serde_json::json;
