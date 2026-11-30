@@ -23,6 +23,7 @@ fn offered() -> Vec<ModelInfo> {
                 output: Nanos::new(400_000_000),
                 cache_read: None,
             }),
+            price_list: Some("the server's settings".into()),
             reasoning: Some(Reasoning {
                 efforts: vec!["high".into(), "low".into(), "none".into()],
                 default: Some("low".into()),
@@ -163,6 +164,7 @@ fn the_list_names_the_default_first_and_describes_each_model() {
                 "id": "hope-12b", "name": "Hope", "maker": "Glave", "default": false,
                 "providers": ["OpenRouter"], "context": 131_072,
                 "price": {"input": 100_000_000, "output": 400_000_000},
+                "price_list": "the server's settings",
                 "reasoning": {"efforts": ["high", "low", "none"], "default": "low"},
             })
         );

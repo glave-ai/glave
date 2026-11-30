@@ -1,11 +1,12 @@
 //! What glave says of each model it offers, from its services' catalogs (`specs/gateway.md`,
 //! "One entry per model"): one entry per model whichever services run it, its maker's own API
 //! tried before an aggregator, before any other server; its name, context, output limit,
-//! images, price and reasoning levels as the catalogs give them, the price from the service
-//! tried first, the levels too where that service has some, and the level it is sent unasked;
-//! and what the gateway checks a request against, prices it at and sends it with.
+//! images and reasoning levels as the catalogs give them, the levels from the service tried
+//! first where it has some, and the level it is sent unasked; its price, what a call to that
+//! service is charged at, with the price list it is from; and what the gateway checks a
+//! request against, prices it at and sends it with.
 
-use glave_event::{Catalog, CatalogModel, Precision, ProviderKind, Reasoning};
+use glave_event::{Catalog, CatalogModel, Precision, ProviderKind, Reasoning, TokenPrice};
 use glave_gateway::{Capabilities, Price, Target};
 use glave_session::protocol::{EndpointInfo, ModelInfo};
 
@@ -84,6 +85,17 @@ pub(super) fn price(card: &CatalogModel, catalog: &Catalog) -> Option<Price> {
     ))
 }
 
+/// What `price` charges a token, as `model/list` says it: input read from the cache apart only
+/// where it costs other than input.
+fn per_token(price: &Price) -> TokenPrice {
+    let (input, cache_read) = (price.input_per_mtok, price.cache_read_per_mtok);
+    TokenPrice {
+        input,
+        output: price.output_per_mtok,
+        cache_read: (cache_read != input).then_some(cache_read),
+    }
+}
+
 /// A target with what `card`, its service's own description of it, says, if there is one,
 /// known everywhere by its [`identity`]. Its reasoning levels and the one its model uses
 /// unasked are its own service's alone: another service's names for them may not be what
@@ -159,10 +171,11 @@ fn endpoints(routed: Option<(&Catalog, &str)>) -> Vec<EndpointInfo> {
 }
 
 /// The entry for `id`, served by `providers` in order, as `cards` describe it, the first
-/// first; named `name` when the settings name it. Its reasoning is `target`'s, the one tried
-/// first, where it has one (a cloud contract's Claude has one and no card), else the cards';
-/// its default is the level `target` is sent when a thread chooses none, if any. Its
-/// endpoints are those of the router that serves it, `routed` ([`endpoints`]).
+/// first; named `name` when the settings name it. Its price is `target`'s, the one tried first,
+/// with the list it is from. Its reasoning is `target`'s where it has one (a cloud contract's
+/// Claude has one and no card), else the cards'; its default is the level `target` is sent
+/// when a thread chooses none, if any. Its endpoints are those of the router that serves it,
+/// `routed` ([`endpoints`]).
 pub(super) fn info(
     id: &str,
     cards: &[&CatalogModel],
@@ -174,13 +187,15 @@ pub(super) fn info(
     let unasked = target.and_then(|target| target.effort_for(None));
     let first = |pick: fn(&CatalogModel) -> Option<u64>| cards.iter().find_map(|card| pick(card));
     let listed = cards.iter().find_map(|card| card.name.as_deref());
+    // What a call is charged at, nearest first: the payer's settings, glave's list, the catalog.
+    let price = target.and_then(|target| target.price.as_ref());
     let info = ModelInfo {
         providers,
         context: first(|card| card.context),
         max_output: first(|card| card.max_output),
         images: cards.iter().find_map(|card| card.images),
-        // The price is the first service's: the one a call goes to.
-        price: cards.first().and_then(|card| card.price),
+        price: price.map(per_token),
+        price_list: price.map(|price| price.list.clone()),
         reasoning: target
             .and_then(Target::reasoning)
             .or_else(|| cards.iter().find_map(|card| card.reasoning.as_ref()))

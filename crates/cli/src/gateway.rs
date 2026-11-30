@@ -493,11 +493,12 @@ pub(crate) mod tests {
         assert_eq!(elsewhere.routes().targets(Purpose::Main)[0].price, None);
     }
 
-    #[test]
-    fn the_payer_s_own_price_prices_a_model_nothing_else_does() {
-        let big = glave_ports::settings::PriceEntry {
-            service: "openrouter".into(),
-            model: "big".into(),
+    /// The payer's own price for `model` at `service`, as `[[prices]]` in their settings
+    /// writes one: $1 a million tokens in, $2 out.
+    pub(crate) fn payer_s(service: &str, model: &str) -> glave_ports::settings::PriceEntry {
+        glave_ports::settings::PriceEntry {
+            service: service.into(),
+            model: model.into(),
             input: Some(Nanos::new(1_000_000_000)),
             output: Some(Nanos::new(2_000_000_000)),
             cache_read: None,
@@ -508,7 +509,12 @@ pub(crate) mod tests {
             long: None,
             date: jiff::civil::date(2026, 11, 24),
             page: "https://example.com/pricing".into(),
-        };
+        }
+    }
+
+    #[test]
+    fn the_payer_s_own_price_prices_a_model_nothing_else_does() {
+        let big = payer_s("openrouter", "big");
         let prices = PriceList::built_in().unwrap().under(vec![big]).unwrap();
         let endpoint = endpoint();
         let constraints = Constraints::default();

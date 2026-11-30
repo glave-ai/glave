@@ -65,15 +65,19 @@ fn the_whole_catalog_is_offered_only_where_people_pay_and_no_models_are_named() 
     assert!(plain.offers("n", "m") && plain.offers("m", "m") && !plain.offers("o", "m"));
 }
 
+/// $1 a million tokens in and $2 out, the cache unpriced apart: what [`catalog`] and
+/// [`payer_s`](crate::gateway::tests::payer_s) price a model at.
+const ONE_IN_TWO_OUT: TokenPrice = TokenPrice {
+    input: Nanos::new(1_000_000_000),
+    output: Nanos::new(2_000_000_000),
+    cache_read: None,
+};
+
 /// The catalog of the service of `kind` at `url`, listing `models`, each priced when `priced`.
 fn catalog(kind: ProviderKind, url: Option<&str>, models: &[&str], priced: bool) -> Catalog {
     let card = |id: &&str| {
         let mut card = CatalogModel::new(*id);
-        card.price = priced.then_some(TokenPrice {
-            input: Nanos::new(1_000_000_000),
-            output: Nanos::new(2_000_000_000),
-            cache_read: None,
-        });
+        card.price = priced.then_some(ONE_IN_TWO_OUT);
         card
     };
     Catalog {
@@ -191,6 +195,61 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
     let mut one = makers(&["GLAVE_OPENAI_KEY"]);
     one.credits = true;
     assert_eq!(offered(&one, &catalogs), ["gpt-6-luna"]);
+}
+
+/// What `model/list` says `model` costs, as `lineup` offers it with `catalogs`, and the price
+/// list it says that is from.
+fn listed_price(
+    lineup: &Lineup,
+    catalogs: &[Catalog],
+    model: &str,
+) -> (Option<TokenPrice>, Option<String>) {
+    let offered = lineup.build(&[], catalogs).unwrap().models.offered;
+    let info = offered.into_iter().find(|info| info.id == model).unwrap();
+    (info.price, info.price_list)
+}
+
+/// OpenAI's catalog as it lists GPT-6 Luna: with no price.
+fn luna_at_openai() -> [Catalog; 1] {
+    [catalog(ProviderKind::Openai, None, &["gpt-6-luna"], false)]
+}
+
+#[test]
+fn model_list_says_a_price_from_glave_s_list_and_names_the_list() {
+    let luna = makers(&["GLAVE_OPENAI_KEY"]);
+    let (price, list) = listed_price(&luna, &luna_at_openai(), "gpt-6-luna");
+    // As OpenAI's page says: $0.10 a million tokens in, $0.01 from the cache, $0.50 out.
+    let page = TokenPrice {
+        input: Nanos::new(100_000_000),
+        output: Nanos::new(500_000_000),
+        cache_read: Some(Nanos::new(10_000_000)),
+    };
+    assert_eq!(price, Some(page));
+    let list = list.unwrap();
+    assert!(list.starts_with("glave 20"), "{list}");
+}
+
+#[test]
+fn model_list_says_a_price_the_server_s_settings_set_over_glave_s_list_and_names_them() {
+    let mut luna = makers(&["GLAVE_OPENAI_KEY"]);
+    luna.prices = vec![crate::gateway::tests::payer_s("openai", "gpt-6-luna")];
+    let (price, list) = listed_price(&luna, &luna_at_openai(), "gpt-6-luna");
+    assert_eq!(price, Some(ONE_IN_TWO_OUT));
+    assert_eq!(list.as_deref(), Some("the server's settings"));
+}
+
+#[test]
+fn model_list_says_a_price_from_the_service_s_catalog_and_names_the_catalog() {
+    let routed = lineup(OPENROUTER, "openrouter", "vendor/main");
+    let openrouter = [catalog(
+        ProviderKind::Openrouter,
+        None,
+        &["vendor/main"],
+        true,
+    )];
+    let (price, list) = listed_price(&routed, &openrouter, "vendor/main");
+    assert_eq!(price, Some(ONE_IN_TWO_OUT));
+    assert_eq!(list.as_deref(), Some("openrouter catalog 1970-01-01"));
 }
 
 #[test]

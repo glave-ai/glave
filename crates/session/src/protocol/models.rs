@@ -35,9 +35,15 @@ pub struct ModelInfo {
     /// Whether it reads images.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<bool>,
-    /// What its tokens cost at the first of its providers.
+    /// What its tokens cost at the first of its providers: what a call there is charged at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<TokenPrice>,
+    /// The price list `price` is from, in the words receipts record: `the server's settings`,
+    /// glave's own (`glave 2026-11-24`), its service's catalog (`openrouter catalog
+    /// 2026-11-22`), or `this computer`, for a model that runs here at no cost. Present with
+    /// `price`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_list: Option<String>,
     /// How it reasons, when it can: the levels of effort it offers, in its provider's names,
     /// and as `default` the level its first provider is sent when a thread chooses none, the
     /// one that provider's catalog says the model uses unasked. No `default` when glave sends
@@ -104,6 +110,7 @@ impl ModelInfo {
             max_output: None,
             images: None,
             price: None,
+            price_list: None,
             reasoning: None,
             endpoints: Vec::new(),
         }
