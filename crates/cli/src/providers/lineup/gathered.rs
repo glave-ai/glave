@@ -14,7 +14,7 @@ use crate::config::Endpoint;
 use crate::gateway::free_if_here;
 use crate::model::Model;
 use crate::providers::describe::{rank, service_name};
-use crate::providers::media::{Serving, at_openai, at_openrouter};
+use crate::providers::media::{Serving, at_maker, at_openrouter};
 
 /// Whose an account is, which says what it offers and how its models are reached.
 #[derive(Clone, Copy)]
@@ -33,7 +33,8 @@ enum Whose<'a> {
 pub(super) struct Gathered<'c> {
     /// Each model's target, with the [`rank`] of its service.
     pub(super) targets: Vec<(u8, Target)>,
-    /// The image tiers the server's own account at OpenAI serves through OpenAI's own API.
+    /// The image tiers the server's own accounts at the makers serve through their own APIs:
+    /// Google's and OpenAI's.
     pub(super) own_images: Vec<Serving>,
     /// The image tiers through the first router read.
     pub(super) routed_images: Vec<Serving>,
@@ -116,9 +117,9 @@ impl<'c> Gathered<'c> {
                 .insert(target.name.clone(), (catalog, service_name(&provider)));
             self.targets.push((order, target));
         }
-        let server_s = matches!(whose, Whose::Server);
-        if self.own_images.is_empty() && server_s && account.kind == ProviderKind::Openai {
-            self.own_images = at_openai(&handle, catalog, prices);
+        // One account of the server's own at each maker, so each maker's tiers come once.
+        if matches!(whose, Whose::Server) {
+            (self.own_images).extend(at_maker(&handle, &provider, catalog, prices));
         }
         if self.routed_images.is_empty() && account.kind == ProviderKind::Openrouter {
             self.routed_images = at_openrouter(&handle, catalog, &providers);

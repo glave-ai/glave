@@ -569,3 +569,39 @@ fn images_go_through_the_server_s_own_openai_where_it_makes_them_and_openrouter_
     let gateway = direct.gateway.as_ref().unwrap();
     assert!(gateway.serves(Purpose::ImageEdit), "priced by glave's list");
 }
+
+#[test]
+fn the_server_s_own_google_makes_low_images_first_from_words_alone() {
+    let mut three = lineup(OPENROUTER, "openrouter", "vendor/main");
+    three.credits = true;
+    let mut google = catalog(
+        ProviderKind::Compatible,
+        Some(GOOGLE),
+        &["gemini-4-hydrogen"],
+        false,
+    );
+    google.images = vec![CatalogModel::new("gemini-nano-banana-2.1")];
+    let mut openai = catalog(ProviderKind::Openai, None, &["gpt-6-luna"], false);
+    openai.images = vec![CatalogModel::new("gpt-image-1-mini")];
+    let catalogs = [
+        catalog(ProviderKind::Openrouter, None, &["vendor/main"], true),
+        google,
+        openai,
+    ];
+    let keys = ["GLAVE_GOOGLE_KEY", "GLAVE_OPENAI_KEY"];
+    three.makers = services::makers(&|name| keys.contains(&name).then(any_secret));
+    let built = three.build(&[], &catalogs).unwrap();
+    assert_eq!(
+        image_targets(&built),
+        [
+            "generativelanguage.googleapis.com/gemini-nano-banana-2.1",
+            "openrouter/google/gemini-nano-banana-2.1",
+            "openai/gpt-image-1-mini",
+            "openrouter/openai/gpt-image-2.6-flare",
+            "openrouter/openai/gpt-image-2.6-sunburst",
+        ],
+        "Google's own, then OpenRouter's, then OpenAI's standing in"
+    );
+    let gateway = built.gateway.as_ref().unwrap();
+    assert!(gateway.serves(Purpose::ImageEdit), "by the others, priced");
+}

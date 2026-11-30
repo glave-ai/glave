@@ -3,7 +3,8 @@
 //! and says each answer cost a dime, as OpenRouter's `usage.cost` says what a call cost. So
 //! chats answer, and receipts show a cost, with no account, network or cost. Told to [`ASK`],
 //! it calls the service's tool that asks the person something, so a person can try that card;
-//! told to [`DRAW`], it calls glave's own tool that makes an image; told to [`MAKE`], it makes a
+//! told to [`DRAW`], it calls glave's own tool that makes an image, and to [`SKETCH`], the same
+//! tool at its `low` tier, which Google's Nano Banana serves first; told to [`MAKE`], it makes a
 //! spreadsheet with `glave doc` and a PDF, which show as files it made; told to [`LOOK_UP`], glave's
 //! own web search, whose search service it stands in for too, at [`SEARCH`], answering every
 //! query with one page as Brave's Search API would, so no key and no cost; told to [`REPEAT`],
@@ -15,8 +16,9 @@
 //! connected with any key: its models, two of them in glave's price list and one not, its
 //! Images API with the same picture, and answers that say what they used and no cost, as a
 //! maker's do, so glave's list prices them. Under [`GOOGLE`] it answers as the Gemini API's
-//! OpenAI-compatible endpoint the same way, but for images, its models listed as Google lists
-//! them, each id after `models/`.
+//! OpenAI-compatible endpoint the same way, its models listed as Google lists them, each id
+//! after `models/`, and its `images/generations` with the same picture and nothing of what it
+//! used, as Google's answers say nothing, so a glave that keeps credits charges it its hold.
 
 use glave_ports::testing::{FakeHttp, Received};
 use serde_json::json;
@@ -32,6 +34,9 @@ const ASKING_TOOL: &str = "mcp__Tracker__ask";
 
 /// What, said in a message, has it call [`DRAWING_TOOL`].
 pub(crate) const DRAW: &str = "draw me";
+
+/// What, said in a message, has it call [`DRAWING_TOOL`] at its `low` tier.
+pub(crate) const SKETCH: &str = "sketch me";
 
 /// glave's own tool that makes an image.
 const DRAWING_TOOL: &str = "image_generate";
@@ -156,11 +161,13 @@ const OPENAI_MODELS: [&str; 6] = [
 pub(crate) const GOOGLE: &str = "/google/v1beta/openai";
 
 /// The models it lists as Google's, as the Gemini API's list names them: two glave's price list
-/// prices, then one it doesn't.
-const GOOGLE_MODELS: [&str; 3] = [
+/// prices, then one it doesn't, which a glave that keeps credits does not offer; then the Nano
+/// Banana glave's `low` image tier makes images with at Google.
+const GOOGLE_MODELS: [&str; 4] = [
     "models/gemini-4-hydrogen",
     "models/gemini-4-neon",
     "models/gemini-try-org-preview",
+    "models/gemini-nano-banana-2.1",
 ];
 
 /// Starts the stand-in, answering until it is dropped: a chat anywhere, OpenRouter's lists
@@ -184,6 +191,8 @@ pub(crate) fn start() -> Result<FakeHttp, String> {
             Some(super::picture::answer())
         } else if method == "POST" && path.starts_with(&format!("{OPENAI}/images/")) {
             Some(super::picture::from_openai())
+        } else if method == "POST" && path == format!("{GOOGLE}/images/generations") {
+            Some(super::picture::from_google())
         } else if method == "GET" && path.starts_with(SEARCH) {
             Some(found())
         } else {
@@ -196,6 +205,10 @@ pub(crate) fn start() -> Result<FakeHttp, String> {
             None if told(request, DRAW, DRAWING_TOOL) => {
                 let drawn = json!({"prompt": "a checkerboard in two greys"}).to_string();
                 (200, call(DRAWING_TOOL, &drawn))
+            }
+            None if told(request, SKETCH, DRAWING_TOOL) => {
+                let sketched = json!({"prompt": "a checkerboard in two greys", "quality": "low"});
+                (200, call(DRAWING_TOOL, &sketched.to_string()))
             }
             None if told(request, REPEAT, SCHEDULING_TOOL) => {
                 let repeat = json!({"action": "create", "name": "Morning check",

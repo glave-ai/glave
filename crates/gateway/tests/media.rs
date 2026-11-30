@@ -143,48 +143,59 @@ fn a_media_call_left_unanswered_is_charged_its_hold_and_one_refused_nothing() {
 }
 
 #[test]
-fn a_media_answer_that_says_nothing_of_what_it_used_is_charged_its_hold() {
+fn a_media_answer_that_says_nothing_of_what_it_used_is_charged_its_hold_as_its_receipt_says() {
     let credits = funded(1_000);
     let fake = Fake::new("images");
     fake.script
         .lock()
         .unwrap()
         .push_back(Ok(answer("images", "painter", 0, 0)));
-    block_on!(
+    let made = block_on!(
         painting(&fake, &credits)
             .make(&paid(request(Purpose::ImageGenerate)), &MediaAsk::default())
     )
     .unwrap();
     assert_eq!(balance(&credits), 1_000 - HELD, "never nothing");
+    let receipt = made.completion.cost.unwrap();
+    assert_eq!(receipt.amount, dollars(HELD), "what was charged");
 }
 
 #[test]
-fn a_media_call_that_never_reached_its_provider_is_charged_nothing_and_its_fallback_once() {
-    let credits = funded(1_000);
-    let unreached = Fake::failing(
-        "down",
-        ProviderError::Unserved {
-            failure: glave_ports::Failure::Unreachable,
-            reason: "connection refused".into(),
-        },
-    );
-    let painters = vec![
-        unreached.target("painter").with_price(price(1_000_000)),
-        Fake::new("up")
-            .target("painter")
-            .with_price(price(1_000_000)),
-    ];
-    let routes = Routes::new(vec![Fake::new("chat").target("m")])
-        .unwrap()
-        .with_route(Purpose::ImageGenerate, painters)
-        .unwrap();
-    let gateway = Gateway::new(routes).with_credits(Arc::clone(&credits));
-    block_on!(gateway.make(&paid(request(Purpose::ImageGenerate)), &MediaAsk::default())).unwrap();
-    assert_eq!(
-        balance(&credits),
-        1_000 - 110,
-        "the fake's 110 tokens, once"
-    );
+fn a_media_call_unreached_or_lacking_its_model_is_charged_nothing_and_falls_back_once() {
+    let unreached = ProviderError::Unserved {
+        failure: glave_ports::Failure::Unreachable,
+        reason: "connection refused".into(),
+    };
+    // As the Gemini API would answer a model its images endpoint doesn't take.
+    let lacked = ProviderError::Http {
+        status: 404,
+        body: "models/gemini-nano-banana-2.1 is not found for API version v1beta".into(),
+    };
+    for failed in [unreached, lacked] {
+        let credits = funded(1_000);
+        let painters = vec![
+            Fake::failing("down", failed)
+                .target("painter")
+                .with_price(price(1_000_000)),
+            Fake::new("up")
+                .target("painter")
+                .with_price(price(1_000_000)),
+        ];
+        let routes = Routes::new(vec![Fake::new("chat").target("m")])
+            .unwrap()
+            .with_route(Purpose::ImageGenerate, painters)
+            .unwrap();
+        let gateway = Gateway::new(routes).with_credits(Arc::clone(&credits));
+        let asked = paid(request(Purpose::ImageGenerate));
+        let made = block_on!(gateway.make(&asked, &MediaAsk::default())).unwrap();
+        let served = made.completion.served.unwrap();
+        assert_eq!(served.target, "up/painter");
+        assert_eq!(
+            balance(&credits),
+            1_000 - 110,
+            "the fake's 110 tokens, once"
+        );
+    }
 }
 
 #[test]
@@ -262,6 +273,7 @@ fn an_image_at_openai_is_held_and_charged_at_the_list_s_prices_its_images_in_apa
             quality: Quality::Medium,
             settings: serde_json::Map::new(),
             transparent: true,
+            takes_images: true,
             output_tokens: 8_192,
             edit_aspect_ratio: None,
         });
@@ -292,10 +304,69 @@ fn an_image_at_openai_is_held_and_charged_at_the_list_s_prices_its_images_in_apa
     assert!(charged.price_list.starts_with("glave "), "{charged:?}");
     assert_eq!(balance(&credits), 1 + 1_000_000_000 - cost);
 
-    // An answer that says nothing of what it used is charged what was held, never nothing.
+    // An answer that says nothing of what it used, with no price for each image, is charged what
+    // was held, never nothing, and its receipt says so.
     let unsaid = answer("openai", "gpt-image-2.6-flare", 0, 0);
     openai.script.lock().unwrap().push_back(Ok(unsaid));
     let made = block_on!(gateway.make(&asked, &MediaAsk::default())).unwrap();
-    assert_eq!(made.completion.cost, None, "its receipt says no cost");
+    assert_eq!(made.completion.cost.unwrap().amount, dollars(held));
     assert_eq!(balance(&credits), 1 + 1_000_000_000 - cost - held);
+}
+
+#[test]
+fn an_image_at_google_is_priced_by_its_tokens_else_held_and_charged_what_its_receipt_says() {
+    const GOOGLE: &str = "generativelanguage.googleapis.com";
+    let credits = funded(1_000_000_000);
+    let google = Fake::new(GOOGLE);
+    let list = PriceList::built_in().unwrap();
+    let banana = list
+        .priced(google.target("gemini-nano-banana-2.1"))
+        .in_tier(Tier {
+            quality: Quality::Low,
+            settings: serde_json::Map::new(),
+            transparent: false,
+            takes_images: false,
+            output_tokens: 4_096,
+            edit_aspect_ratio: None,
+        });
+    let routes = Routes::new(vec![Fake::new("chat").target("m")])
+        .unwrap()
+        .with_route(Purpose::ImageGenerate, vec![banana])
+        .unwrap();
+    let gateway = Gateway::new(routes.clone()).with_credits(Arc::clone(&credits));
+    let asked = paid(request(Purpose::ImageGenerate));
+    let low = MediaAsk {
+        quality: Quality::Low,
+        ..MediaAsk::default()
+    };
+
+    // An answer that counts its tokens: 20 read at $1.50 a million, and 1,120 made at $30, the
+    // price of images, dearer than text's.
+    let counted = answer(GOOGLE, "gemini-nano-banana-2.1", 20, 1_120);
+    google.script.lock().unwrap().push_back(Ok(counted));
+    let made = block_on!(gateway.make(&asked, &low)).unwrap();
+    let cost = 20 * 1_500 + 1_120 * 30_000;
+    assert_eq!(made.completion.cost.unwrap().amount, dollars(cost));
+    assert_eq!(balance(&credits), 1_000_000_000 - cost);
+
+    // One that counts none, as the Gemini API's `images/generations` answers, is charged its
+    // hold, never less than Google bills for the image and its thinking: its words' 5 tokens at
+    // $1.50, and the tier's 4,096 made at $30. Its receipt says exactly that.
+    let unsaid = || answer(GOOGLE, "gemini-nano-banana-2.1", 0, 0);
+    google.script.lock().unwrap().push_back(Ok(unsaid()));
+    let made = block_on!(gateway.make(&asked, &low)).unwrap();
+    let held = 5 * 1_500 + 4_096 * 30_000;
+    let receipt = made.completion.cost.unwrap();
+    assert_eq!(receipt.amount, dollars(held));
+    assert!(receipt.price_list.starts_with("glave "), "{receipt:?}");
+    assert_eq!(
+        balance(&credits),
+        1_000_000_000 - cost - held,
+        "charged what its receipt says"
+    );
+
+    // Where no credits are kept, nothing is charged and nothing computes its cost.
+    google.script.lock().unwrap().push_back(Ok(unsaid()));
+    let made = block_on!(Gateway::new(routes).make(&asked, &low)).unwrap();
+    assert_eq!(made.completion.cost, None, "its receipt says no cost");
 }

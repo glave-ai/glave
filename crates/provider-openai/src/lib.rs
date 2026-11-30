@@ -18,3 +18,4 @@ mod signatures;
 mod wire;
 
 pub use client::{Config, OpenAiCompatible};
+pub use images::GEMINI;

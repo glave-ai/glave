@@ -41,6 +41,13 @@ pub(super) enum Listing {
     Gemini,
 }
 
+/// OpenAI's own API, as its answers, receipts and glave's price list name it.
+pub(super) const OPENAI: &str = "openai";
+
+/// The Gemini API, named by its host, as the provider that sends it back its thought signatures
+/// and asks it for images knows it.
+pub(super) const GOOGLE: &str = glave_provider_openai::GEMINI;
+
 /// Every service glave knows, the makers in the order a server's own accounts are read: those
 /// whose models are their own first, as they are tried (`describe::rank`).
 const SERVICES: [Service; 5] = [
@@ -66,7 +73,7 @@ const SERVICES: [Service; 5] = [
     Service {
         kind: ProviderKind::Openai,
         api: "https://api.openai.com/v1",
-        name: "openai",
+        name: OPENAI,
         key: Some("GLAVE_OPENAI_KEY"),
         stand_in: "GLAVE_OPENAI_URL",
         listing: Listing::Plain,
@@ -75,7 +82,7 @@ const SERVICES: [Service; 5] = [
     Service {
         kind: ProviderKind::Compatible,
         api: "https://generativelanguage.googleapis.com/v1beta/openai",
-        name: "generativelanguage.googleapis.com",
+        name: GOOGLE,
         key: Some("GLAVE_GOOGLE_KEY"),
         stand_in: "GLAVE_GOOGLE_URL",
         listing: Listing::Gemini,
