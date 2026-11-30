@@ -161,9 +161,10 @@ const SEARCH_KEY: &str = "GLAVE_SEARCH_KEY";
 const SEARCH_STAND_IN: &str = "GLAVE_SEARCH_URL";
 
 /// The service the web is searched through, Brave's Search API, with the key in
-/// `GLAVE_SEARCH_KEY`: none without a key, or where the policy keeps people from servers of
-/// their own (`[mcp] own = false`), which turns web search off for everyone the server serves.
-pub(crate) fn web_search(setup: &Setup) -> anyhow::Result<Option<WebSearch>> {
+/// `GLAVE_SEARCH_KEY`, each search at its price in `prices`: none without a key, or where the
+/// policy keeps people from servers of their own (`[mcp] own = false`), which turns web search
+/// off for everyone the server serves.
+pub(crate) fn web_search(setup: &Setup, prices: &PriceList) -> anyhow::Result<Option<WebSearch>> {
     if setup.loaded.constraints.own_mcp_forbidden().is_some() {
         return Ok(None);
     }
@@ -175,9 +176,12 @@ pub(crate) fn web_search(setup: &Setup) -> anyhow::Result<Option<WebSearch>> {
     };
     let stand_in = std::env::var(SEARCH_STAND_IN).ok();
     let brave = Brave::new(Secret::new(key.trim()), stand_in.as_deref())?;
+    let service = Brave::SERVICE;
+    let price = (prices.search_price(service))
+        .ok_or_else(|| anyhow::anyhow!("no price for a search at {service} in the price list"))?;
     Ok(Some(WebSearch {
         handle: Arc::new(brave),
-        price: Brave::price(),
+        price,
     }))
 }
 

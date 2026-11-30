@@ -33,6 +33,7 @@ api.deepinfra.com nvidia/NVIDIA-Nemotron-3-Super-120B-A12B: in 0.075 out 0.4 rea
 api.deepinfra.com nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B: in 0.5 out 2.2 read 0.1 write 0.625 long None images None images in None request 0 (2026-11-24, https://deepinfra.com/pricing)
 api.deepinfra.com zai-org/GLM-5.3: in 0.9 out 4 read 0.2 write 0.9 long None images None images in None request 0 (2026-11-24, https://deepinfra.com/pricing)
 api.deepinfra.com zai-org/GLM-5.3-Flash: in 0.15 out 0.5 read 0.03 write 0.15 long None images None images in None request 0 (2026-11-24, https://deepinfra.com/pricing)
+api.search.brave.com search: in 0 out 0 read 0 write 0 long None images None images in None request 0.005 (2026-11-14, https://brave.com/search/api/)
 generativelanguage.googleapis.com gemini-2.5-flash-lite: in 0.1 out 0.4 read 0.01 write 0.1 long None images None images in None request 0 (2026-11-24, https://aistudio.google.com/docs/pricing)
 generativelanguage.googleapis.com gemini-3-pro-image: in 2 out 12 read 2 write 2 long None images Some("120") images in None request 0 (2026-11-24, https://aistudio.google.com/docs/pricing)
 generativelanguage.googleapis.com gemini-3.1-flash-image: in 0.5 out 3 read 0.5 write 0.5 long None images Some("60") images in None request 0 (2026-11-24, https://aistudio.google.com/docs/pricing)

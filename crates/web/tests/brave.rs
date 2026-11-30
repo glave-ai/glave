@@ -1,7 +1,7 @@
 //! Brave's Search API as glave's web search reaches it, against a stand-in on this computer
 //! (glave-ports' fake HTTP server), never Brave itself.
 
-use glave_event::{Nanos, Secret};
+use glave_event::Secret;
 use glave_ports::testing::{FakeHttp, any_secret};
 use glave_ports::{
     Failure, Hit, Message, ModelProvider as _, ModelRequest, ProviderError, Purpose, SearchAsk,
@@ -131,5 +131,4 @@ fn brave_serves_searches_alone() {
     assert!(brave.serves(Purpose::WebSearch));
     assert!(!brave.serves(Purpose::Main) && !brave.serves(Purpose::ImageGenerate));
     assert!(Brave::new(Secret::new(any_secret()), Some("ftp://example.com/")).is_err());
-    assert_eq!(Brave::price().nanos, Nanos::new(5_000_000), "$5 for 1,000");
 }

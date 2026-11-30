@@ -1,12 +1,12 @@
 //! glave's own price list (`specs/gateway.md`, "Prices"): what each model costs at each of the
-//! makers Glave Cloud pays directly, as their own pages say, in `prices.toml`, built into glave
-//! and never fetched. A call is priced nearest first: the settings of whoever pays the provider,
-//! then this list where it names the model at that service, then the service's own catalog;
-//! else it has no price.
+//! makers Glave Cloud pays directly, and what a search costs, as their own pages say, in
+//! `prices.toml`, built into glave and never fetched. A call is priced nearest first: the
+//! settings of whoever pays the provider, then this list where it names the model at that
+//! service, then the service's own catalog; else it has no price.
 
 use std::collections::BTreeMap;
 
-use glave_event::Nanos;
+use glave_event::{Money, Nanos, TokenCounts};
 use glave_ports::settings::{PriceEntry, PriceError, check_prices};
 use serde::Deserialize;
 use thiserror::Error;
@@ -19,6 +19,9 @@ const BUILT_IN: &str = include_str!("../prices.toml");
 
 /// What a price the payer's own settings set is recorded as.
 const PAYER: &str = "the server's settings";
+
+/// What a service that serves no model names in the model's place: a search's.
+const SEARCH: &str = "search";
 
 /// Why a price list could not be read: one glave was built with, which its tests read, or the
 /// payer's own prices, which their settings checked as they were read.
@@ -105,6 +108,16 @@ impl PriceList {
         let at = |model: &str| self.entries.get(&(service.to_owned(), model.to_owned()));
         let entry = at(model).or_else(|| at(undated(model)?))?;
         Some(self.priced_entry(entry))
+    }
+
+    /// What one search at `service` costs, at the payer's price, else the list's: its price per
+    /// request, where either names a search there.
+    pub fn search_price(&self, service: &str) -> Option<Money> {
+        let price = self.price(service, SEARCH)?;
+        Some(Money {
+            nanos: price.nanos(&TokenCounts::default(), 0),
+            currency: price.currency,
+        })
     }
 
     /// `target` at the payer's price, else the list's, where either names its model at its

@@ -132,7 +132,7 @@ pub(crate) async fn wire(
     let lineup = Lineup::new(&setup, configured);
     let credits = credits(choices, &store);
     let floor = choices.router_floor.as_ref().map(|floor| &floor.value);
-    let search = crate::gateway::web_search(&setup)?;
+    let search = crate::gateway::web_search(&setup, &lineup.prices()?)?;
     let lined = line_up(
         args,
         lineup,

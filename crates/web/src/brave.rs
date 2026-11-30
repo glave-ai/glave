@@ -2,13 +2,14 @@
 //! "Web search"): `GET https://api.search.brave.com/res/v1/web/search?q=…&count=…` with the
 //! key in `X-Subscription-Token`, its web results' titles, addresses and descriptions read back.
 //! The key is the server's (`GLAVE_SEARCH_KEY`), sent to Brave alone and never shown: not in
-//! `Debug`, an error, or a log line. Brave's Search plan bills $5 for 1,000 searches, and none it
-//! refused, a rate limit's among them (<https://brave.com/search/api/>, read 2026-11-14).
+//! `Debug`, an error, or a log line. What one search costs is in glave's price list, under
+//! [`Brave::SERVICE`]; Brave bills none it refused, a rate limit's among them
+//! (<https://brave.com/search/api/>, read 2026-11-14).
 
 use std::fmt;
 use std::time::Duration;
 
-use glave_event::{Currency, Money, Nanos, Secret};
+use glave_event::Secret;
 use glave_ports::auth::{BodyError, read_body};
 use glave_ports::{
     Completion, Delta, Failure, Hit, ModelProvider, ModelRequest, ProviderError, Purpose,
@@ -20,9 +21,6 @@ use serde_json::Value;
 
 /// Brave's web search.
 const BRAVE: &str = "https://api.search.brave.com/res/v1/web/search";
-
-/// What one search costs on Brave's Search plan: $5 for 1,000, in billionths of a dollar.
-const PRICE_NANOS: i64 = 5_000_000;
 
 /// The longest a search may take, answer and all.
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -58,6 +56,9 @@ pub enum BraveError {
 }
 
 impl Brave {
+    /// The service, as receipts and the price list name it, whatever address it is reached at.
+    pub const SERVICE: &str = "api.search.brave.com";
+
     /// Brave at its own address, or at `url` in its place, as a stand-in for tests and trying
     /// glave by hand, which never reach Brave.
     pub fn new(key: Secret, url: Option<&str>) -> Result<Self, BraveError> {
@@ -71,14 +72,6 @@ impl Brave {
             .build()
             .map_err(|error| BraveError::Client(error.to_string()))?;
         Ok(Self { client, url, key })
-    }
-
-    /// What one search costs.
-    pub fn price() -> Money {
-        Money {
-            nanos: Nanos::new(PRICE_NANOS),
-            currency: Currency::USD,
-        }
     }
 
     async fn searched(&self, ask: &SearchAsk) -> Result<SearchResults, ProviderError> {

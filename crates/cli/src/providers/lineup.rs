@@ -118,9 +118,9 @@ impl Lineup {
         self.own_account().into_iter().chain(makers).collect()
     }
 
-    /// What models cost: the payer's own prices, then glave's list, each winning over a
-    /// catalog's where it names a model at its service.
-    fn prices(&self) -> anyhow::Result<PriceList> {
+    /// What models and searches cost: the payer's own prices, then glave's list, each winning
+    /// over a catalog's where it names a model at its service.
+    pub(crate) fn prices(&self) -> anyhow::Result<PriceList> {
         Ok(PriceList::built_in()?.under(self.prices.clone())?)
     }
 
