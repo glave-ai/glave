@@ -184,6 +184,50 @@ mod over_http {
     }
 
     #[test]
+    fn the_gemini_api_makes_an_image_from_a_prompt_and_says_nothing_of_what_it_used() {
+        // As a forum report of 2026-09-03 shows its answer: the image, its model, no usage.
+        let drawn =
+            json!({"data": [{"b64_json": "iVBORw0KGgo="}], "model": "gemini-nano-banana-2.1"});
+        let server = FakeServer::start(vec![Reply::Status(200, drawn.to_string())]).unwrap();
+        let key = fake_secret("AIza");
+        let provider = OpenAiCompatible::new(Config {
+            provider: "generativelanguage.googleapis.com".into(),
+            ..Config::for_url(server.url(), Some(key.clone())).unwrap()
+        })
+        .unwrap();
+        let mut asked = request();
+        asked.model = "gemini-nano-banana-2.1".into();
+        asked.purpose = glave_ports::Purpose::ImageGenerate;
+        let ask = glave_ports::MediaAsk {
+            aspect_ratio: Some("16:9".into()),
+            ..glave_ports::MediaAsk::default()
+        };
+        let made = block_on!(provider.make(&asked, &ask)).unwrap();
+        assert_eq!(made.files.len(), 1);
+        assert_eq!(made.files[0].media_type, None, "left to its bytes to say");
+        let usage = &made.completion.usage;
+        assert_eq!(usage.counts(), glave_event::TokenCounts::default());
+        assert_eq!(
+            (made.images_in, made.completion.cost),
+            (0, None),
+            "nothing it used, which credits charge at its hold"
+        );
+        let received = server.received();
+        assert_eq!(received[0].line, "POST /v1/images/generations");
+        let sent = &received[0].body;
+        assert_eq!(
+            (&sent["aspect_ratio"], &sent["response_format"]),
+            (&json!("16:9"), &json!("b64_json"))
+        );
+        assert_eq!(sent["extra_body"], json!({"aspect_ratio": "16:9"}));
+        let bearer = format!("Bearer {key}");
+        assert!(
+            received[0].authorization.as_deref() == Some(bearer.as_str()),
+            "Google's key, as a bearer token"
+        );
+    }
+
+    #[test]
     fn openai_s_own_images_api_makes_and_edits_saying_the_images_read_apart_and_no_cost() {
         let refused = json!({"error": {
             "message": "Your request was rejected by the safety system.",

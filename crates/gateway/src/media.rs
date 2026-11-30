@@ -1,10 +1,11 @@
 //! A media tool's targets (`specs/gateway.md`, "Media tools"): each serves one quality tier,
 //! with the settings the server gives its model there, and says what it can't do. A call goes
-//! to its own tier's targets; when none of them can honour it (a transparent image from a model
-//! that makes none), to those of the first other tier that can, never further; when none can,
-//! it is refused in one sentence.
+//! to its own tier's targets that can honour it (a transparent image only to a model that makes
+//! one, an edit or references only to one that takes images in); when none of them can, to
+//! those of the first other tier that can, never further; when none can, it is refused in one
+//! sentence.
 
-use glave_ports::{Failure, MediaAsk, ProviderError, Purpose, Quality};
+use glave_ports::{Failure, MediaAsk, ModelRequest, ProviderError, Purpose, Quality};
 use serde_json::{Map, Value};
 
 use crate::target::Target;
@@ -18,6 +19,9 @@ pub struct Tier {
     pub settings: Map<String, Value>,
     /// Whether its model makes a transparent background.
     pub transparent: bool,
+    /// Whether its model takes images sent in with the call: an edit's image, references. The
+    /// Gemini API's `images/generations` takes a prompt alone.
+    pub takes_images: bool,
     /// The most tokens of images it gives out: what a call's worst case holds for them.
     pub output_tokens: u32,
     /// The shape it is asked for an edit that asks none, when its model keeps the image's own
@@ -25,15 +29,23 @@ pub struct Tier {
     pub edit_aspect_ratio: Option<String>,
 }
 
-/// The targets of `route` a media call asking `ask` may go to, in order: its tier's that can
-/// honour it, else every other that can; refused when none can.
+/// Whether `target` takes images sent in with a media call: an edit's image, references.
+pub(crate) fn takes_images(target: &Target) -> bool {
+    target.tier.as_deref().is_some_and(|tier| tier.takes_images)
+}
+
+/// The targets of `route` a media call, `request` asking `ask`, may go to, in order: its tier's
+/// that can honour it, else every other that can; refused when none can.
 pub(crate) fn chosen(
     route: &[Target],
-    purpose: Purpose,
+    request: &ModelRequest,
     ask: &MediaAsk,
 ) -> Result<Vec<Target>, ProviderError> {
+    let purpose = request.purpose;
+    let sends_images = purpose == Purpose::ImageEdit || !request.files.is_empty();
+    let clear = |target: &Target| target.tier.as_deref().is_some_and(|tier| tier.transparent);
     let able = |target: &&Target| {
-        !ask.transparent || target.tier.as_ref().is_some_and(|tier| tier.transparent)
+        (!ask.transparent || clear(target)) && (!sends_images || takes_images(target))
     };
     let own = |target: &&Target| {
         target
@@ -62,8 +74,11 @@ pub(crate) fn chosen(
     }
     let reason = if route.is_empty() {
         format!("this server has no model for {}", purpose.id())
-    } else {
+    } else if !sends_images || route.iter().any(takes_images) {
         "no model here makes an image with a transparent background: ask for one without".to_owned()
+    } else {
+        "no model here makes an image from images sent with it: ask for one from words alone"
+            .to_owned()
     };
     Err(ProviderError::Unserved {
         failure: Failure::Rejected,

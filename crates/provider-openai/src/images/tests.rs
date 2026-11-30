@@ -184,6 +184,53 @@ fn openai_s_own_api_edits_with_the_images_in_order_and_makes_from_a_prompt_alone
     assert!(sent.get("size").is_none(), "no shape asked, its own");
 }
 
+#[test]
+fn the_gemini_api_is_asked_an_image_from_its_prompt_alone_in_base64() {
+    const BASE: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+    let mut request = editing(None);
+    request.model = "gemini-nano-banana-2.1".into();
+    request.purpose = Purpose::ImageGenerate;
+    let wide = MediaAsk {
+        aspect_ratio: Some("16:9".into()),
+        ..MediaAsk::default()
+    };
+    let refused = gemini::request(BASE, &request, &wide).unwrap_err();
+    assert!(
+        matches!(&refused, ProviderError::Unserved { reason, .. } if reason.contains("words alone")),
+        "never sent with images it would drop: {refused:?}"
+    );
+    let Message::User { parts } = &mut request.messages[0] else {
+        panic!("a person's message");
+    };
+    parts.truncate(1);
+    let (url, body) = gemini::request(BASE, &request, &wide).unwrap();
+    assert_eq!(url, format!("{BASE}/images/generations"));
+    let sent: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        sent,
+        json!({
+            "model": "gemini-nano-banana-2.1",
+            "prompt": "Make the sky purple, in the second image's style.",
+            "n": 1,
+            "aspect_ratio": "16:9",
+            "response_format": "b64_json",
+            "extra_body": {"aspect_ratio": "16:9"},
+        }),
+        "the shape at the top, as the OpenAI SDKs send it, and in `extra_body`, as the docs do"
+    );
+    let (_, body) = gemini::request(BASE, &request, &MediaAsk::default()).unwrap();
+    let unshaped: Value = serde_json::from_slice(&body).unwrap();
+    assert!(unshaped.get("extra_body").is_none() && unshaped.get("aspect_ratio").is_none());
+    let clear = MediaAsk {
+        transparent: true,
+        ..MediaAsk::default()
+    };
+    assert!(
+        gemini::request(BASE, &request, &clear).is_err(),
+        "none made"
+    );
+}
+
 /// The size OpenAI's API is asked for an image of shape `ratio` from `model`.
 fn size_at(model: &str, ratio: &str) -> String {
     let mut request = editing(None);

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use glave_event::{CostKind, Currency, Money, TokenCounts};
+use glave_event::{Cost, CostKind, Currency, Money, TokenCounts};
 use glave_ports::{
     Completion, Delta, EndUser, EndUsers, EventLog, Failure, Made, MediaAsk, ModelProvider,
     ModelRequest, ProviderError, Purpose, Route, SearchAsk, SearchResults, Served, Unpaid,
@@ -168,8 +168,9 @@ impl Gateway {
                     if let Some(paying) = paying {
                         paying.broke(&error).await;
                     }
-                    // A failure that may pass moves on to the next target; any other is final.
-                    if !error.is_transient() {
+                    // A failure that may pass, or a model this target doesn't have, moves on to
+                    // the next target; any other is final.
+                    if !error.passes_on() {
                         return Err(error);
                     }
                     failed = Some(error);
@@ -190,7 +191,7 @@ impl Gateway {
     /// Sends `request` to `target`, as its route's purpose and the target take it, with what
     /// `sent_with`'s route asks of a router and the person it names, noting what comes for
     /// `paying`, and says who served it, beside the cost its provider reported; its cost is its
-    /// target's price when its provider reports none.
+    /// target's price when its provider reports none ([`priced`]).
     async fn send_to(
         target: &Target,
         (request, sent_with): (&ModelRequest, (Option<&Route>, Option<&EndUser>)),
@@ -230,14 +231,8 @@ impl Gateway {
                  images_in,
              }| {
                 let reported = completion.cost.as_ref().map(|cost| cost.amount);
-                // An answer that reports nothing it used is not priced at nothing: credits count it
-                // otherwise ([`Paying::settle`]), and its receipt says no cost.
-                let reported_none = completion.usage.counts() == TokenCounts::default();
-                if completion.cost.is_none() && !reported_none {
-                    let counts = completion.usage.counts();
-                    let price = target.price.as_ref();
-                    completion.cost = price.map(|price| price.cost(&counts, images_in));
-                }
+                let held = paying.map(|_| (request, needs));
+                priced(target, held, &mut completion, images_in);
                 completion.served = Some(Served {
                     route: request.purpose.id().to_owned(),
                     target: target.name.clone(),
@@ -308,7 +303,7 @@ impl ModelProvider for Gateway {
     /// that can honour it, held and charged as `media`.
     async fn make(&self, request: &ModelRequest, ask: &MediaAsk) -> Result<Made, ProviderError> {
         let route = self.routes.targets(request.purpose);
-        let targets = media::chosen(route, request.purpose, ask)?;
+        let targets = media::chosen(route, request, ask)?;
         self.serve(&targets, request, Call::Make(ask)).await
     }
 
@@ -325,8 +320,8 @@ impl ModelProvider for Gateway {
     }
 
     /// Whether calls for `purpose` are served: a search where the server searches, a media
-    /// tool's only by a route of its own, and, where credits are kept, only when one of its
-    /// targets is priced, as an unpriced one is refused.
+    /// tool's only by a route of its own, an edit only by a target that takes images in, and,
+    /// where credits are kept, only when one of those is priced, as an unpriced one is refused.
     fn serves(&self, purpose: Purpose) -> bool {
         if purpose == Purpose::WebSearch {
             return self.search.is_some();
@@ -334,9 +329,10 @@ impl ModelProvider for Gateway {
         let priced = |target: &Target| {
             (target.price.as_ref()).is_some_and(|price| price.currency == Currency::USD)
         };
-        let route = self.routes.targets(purpose);
-        self.routes.serves(purpose)
-            && (!purpose.is_media() || self.credits.is_none() || route.iter().any(priced))
+        let able = |target: &&Target| purpose != Purpose::ImageEdit || media::takes_images(target);
+        let route: Vec<&Target> = self.routes.targets(purpose).iter().filter(able).collect();
+        let paid = self.credits.is_none() || route.iter().any(|target| priced(target));
+        self.routes.serves(purpose) && (!purpose.is_media() || (!route.is_empty() && paid))
     }
 }
 
@@ -364,5 +360,31 @@ fn worst(target: &Target, request: &ModelRequest, needs: &Needs<'_>, price: &Pri
     Money {
         nanos: price.nanos(&counts, images),
         currency: Currency::USD,
+    }
+}
+
+/// Puts on `completion`, the answer of `target` that read `images_in` tokens of images, the
+/// cost its receipt says where its provider said none: its usage at its price; or, for a media
+/// call billed whole whose answer says nothing of what it used, where it pays from credits
+/// (`held` names its request and what it needs), its hold, which is what credits charge it
+/// ([`Paying::settle`]), so its receipt says what was charged. Elsewhere such an answer's
+/// receipt says no cost, as nothing computes one.
+fn priced(
+    target: &Target,
+    held: Option<(&ModelRequest, &Needs<'_>)>,
+    completion: &mut Completion,
+    images_in: u64,
+) {
+    let Some(price) = target.price.as_ref().filter(|_| completion.cost.is_none()) else {
+        return;
+    };
+    let counts = completion.usage.counts();
+    if counts != TokenCounts::default() {
+        completion.cost = Some(price.cost(&counts, images_in));
+    } else if let Some((request, needs)) = held.filter(|(request, _)| request.purpose.is_media()) {
+        completion.cost = Some(Cost {
+            amount: worst(target, request, needs, price),
+            price_list: price.list.clone(),
+        });
     }
 }
