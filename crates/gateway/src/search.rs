@@ -26,6 +26,7 @@ static WHOLE: Price = Price {
     long: None,
     image_input_per_mtok: None,
     image_output_per_mtok: None,
+    per_image: None,
     per_request: Nanos::ZERO,
 };
 

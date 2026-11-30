@@ -53,9 +53,6 @@ struct AtMaker {
     takes_images: bool,
     /// The most tokens of images it gives out at that quality, as a tier's own.
     output_tokens: u32,
-    /// The tokens each image it makes counts, where its answer counts none, as the maker's page
-    /// says: what such an answer is priced at, by the list's price for images out.
-    image_tokens: Option<u32>,
     /// Where it comes among its tier's targets.
     place: Place,
 }
@@ -87,7 +84,6 @@ const fn gpt_image(
         transparent: false,
         takes_images: true,
         output_tokens,
-        image_tokens: None,
         place,
     }
 }
@@ -98,8 +94,8 @@ const fn gpt_image(
 /// $8 and $30 for the rest: OpenAI's pricing page, read 2026-11-29). At Google's own API, the
 /// Gemini API's `images/generations`, Nano Banana takes a prompt alone and nothing else glave
 /// sends, its size its own default, 1K (Google's OpenAI compatibility docs, read 2026-11-30),
-/// and its answer counts no tokens, so each image is priced at the 1,120 a 1K image counts
-/// ($0.0336 at $30 a million, Google's pricing page, read 2026-11-30). Their most output tokens, what a call's hold counts, from the providers' own pages
+/// and its answer counts no tokens, so each image is priced and charged at the list's price for
+/// one at 1K. Their most output tokens, what a call's hold counts, from the providers' own pages
 /// (2026-11-12): Nano Banana 2.1 makes a 1K image in 1,120 tokens and bills its thinking too, at
 /// a quarter of the image rate, so 4,096 at the image rate leaves room for about 11,900 of
 /// thinking; GPT Image at quality high makes a standard size in at most 6,240 tokens, and at low
@@ -121,7 +117,6 @@ const IMAGES: [Default; 3] = [
                 transparent: false,
                 takes_images: false,
                 output_tokens: 4_096,
-                image_tokens: Some(1_120),
                 place: Place::Maker,
             },
             gpt_image("gpt-image-1-mini", "low", 1_024, Place::StandIn),
@@ -217,8 +212,6 @@ pub(super) fn at_openrouter(
             transparent: tier.transparent,
             takes_images: true,
             output_tokens: tier.output_tokens,
-            // OpenRouter says what each answer cost.
-            image_tokens: None,
             edit_aspect_ratio: tier.edit_aspect_ratio.map(str::to_owned),
         };
         serving(Place::Router, target, serves)
@@ -244,7 +237,6 @@ pub(super) fn at_maker(
             transparent: at.transparent,
             takes_images: at.takes_images,
             output_tokens: at.output_tokens,
-            image_tokens: at.image_tokens,
             edit_aspect_ratio: at.takes_images.then(|| "auto".to_owned()),
         };
         serving(at.place, target, serves)

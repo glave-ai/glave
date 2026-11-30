@@ -146,6 +146,7 @@ impl PriceList {
             long,
             image_input_per_mtok: entry.image_input,
             image_output_per_mtok: entry.image_output,
+            per_image: entry.per_image,
             per_request: entry.per_request.unwrap_or(Nanos::ZERO),
             ..Price::per_mtok(
                 self.name.clone(),

@@ -189,8 +189,8 @@ impl Gateway {
 impl Gateway {
     /// Sends `request` to `target`, as its route's purpose and the target take it, with what
     /// `sent_with`'s route asks of a router and the person it names, noting what comes for
-    /// `paying`, and says who served it, beside the cost its provider reported; its cost is its
-    /// target's price when its provider reports none.
+    /// `paying`, and says who served it, beside what credits charge for it where that is
+    /// settled here ([`priced`]); its cost is its target's price when its provider reports none.
     async fn send_to(
         target: &Target,
         (request, sent_with): (&ModelRequest, (Option<&Route>, Option<&EndUser>)),
@@ -229,20 +229,8 @@ impl Gateway {
                  mut completion,
                  images_in,
              }| {
-                let reported = completion.cost.as_ref().map(|cost| cost.amount);
-                // An answer that reports nothing it used is not priced at nothing: credits count it
-                // otherwise ([`Paying::settle`]), and its receipt says no cost, or the price of
-                // the images it made where its tier says what each counts.
-                let reported_none = completion.usage.counts() == TokenCounts::default();
-                let counts = if reported_none {
-                    media::made_counts(target, files.len())
-                } else {
-                    Some(completion.usage.counts())
-                };
-                if completion.cost.is_none() {
-                    let priced = target.price.as_ref().zip(counts);
-                    completion.cost = priced.map(|(price, counts)| price.cost(&counts, images_in));
-                }
+                let at = (request, needs);
+                let reported = priced(target, at, &mut completion, (files.len(), images_in));
                 completion.served = Some(Served {
                     route: request.purpose.id().to_owned(),
                     target: target.name.clone(),
@@ -370,4 +358,38 @@ fn worst(target: &Target, request: &ModelRequest, needs: &Needs<'_>, price: &Pri
         nanos: price.nanos(&counts, images),
         currency: Currency::USD,
     }
+}
+
+/// Puts on `completion`, the answer of `target` to `request` (`needs` beside it), which made
+/// `files` files and read `images_in` tokens of images, the cost its receipt says where its
+/// provider said none, and returns what credits charge where that is settled here: what its
+/// provider reported; or, for a media call, billed whole, whose answer says nothing of what it
+/// used, exactly what its receipt says, each image made at its price for one where it has one,
+/// else its hold. None leaves credits to count its usage at its price, or, for a model call
+/// that says nothing of what it used, what it read and what came ([`Paying::settle`]).
+fn priced(
+    target: &Target,
+    (request, needs): (&ModelRequest, &Needs<'_>),
+    completion: &mut Completion,
+    (files, images_in): (usize, u64),
+) -> Option<Money> {
+    if let Some(cost) = &completion.cost {
+        return Some(cost.amount);
+    }
+    let price = target.price.as_ref()?;
+    let counts = completion.usage.counts();
+    if counts != TokenCounts::default() {
+        completion.cost = Some(price.cost(&counts, images_in));
+        return None;
+    }
+    if !request.purpose.is_media() {
+        return None;
+    }
+    let made = u64::try_from(files).ok().filter(|made| *made > 0);
+    let nanos = (made.and_then(|made| price.images_nanos(made)))
+        .unwrap_or_else(|| worst(target, request, needs, price).nanos);
+    let cost = price.cost_of(nanos);
+    let charged = cost.amount;
+    completion.cost = Some(cost);
+    Some(charged)
 }

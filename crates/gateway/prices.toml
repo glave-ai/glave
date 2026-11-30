@@ -11,6 +11,9 @@
 #   image_input                   image tokens sent in, for a model billed for them apart from
 #                                 text, where its API counts them apart
 #   image_output                  image tokens made, for a model billed by the image token
+#   per_image                     one image made, at the size glave's tier asks for, as the
+#                                 maker's page says it: what an answer that counts no tokens is
+#                                 priced and charged at
 #   per_request                   one request
 #   long                          the prices of every token of a call whose prompt is over
 #                                 `above` tokens
@@ -461,6 +464,11 @@ model = "gemini-nano-banana-2.1"
 input = "1.50"
 output = "7.50"
 image_output = "30"
+# A 1K image, the size glave's `low` tier gets, which the Gemini API's `images/generations`
+# makes unasked and answers counting no tokens: "1120 tokens and are equivalent to $0.0336 per
+# image", says the page's footnote (read 2026-11-30). The page gives no count of the thinking
+# it bills beside an image, so none is added.
+per_image = "0.0336"
 date = "2026-11-24"
 page = "https://aistudio.google.com/docs/pricing"
 

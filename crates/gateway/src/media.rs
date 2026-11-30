@@ -5,7 +5,6 @@
 //! those of the first other tier that can, never further; when none can, it is refused in one
 //! sentence.
 
-use glave_event::TokenCounts;
 use glave_ports::{Failure, MediaAsk, ModelRequest, ProviderError, Purpose, Quality};
 use serde_json::{Map, Value};
 
@@ -25,23 +24,9 @@ pub struct Tier {
     pub takes_images: bool,
     /// The most tokens of images it gives out: what a call's worst case holds for them.
     pub output_tokens: u32,
-    /// The tokens each image it makes counts, as its maker says, where its answer may count
-    /// none (the Gemini API's): what such an answer is priced at for each image it made.
-    pub image_tokens: Option<u32>,
     /// The shape it is asked for an edit that asks none, when its model keeps the image's own
     /// only so (GPT Image's `auto`); none leaves it out.
     pub edit_aspect_ratio: Option<String>,
-}
-
-/// What `images` made by `target` count, as its tier says each counts; none where it says
-/// nothing, or nothing was made.
-pub(crate) fn made_counts(target: &Target, images: usize) -> Option<TokenCounts> {
-    let each = target.tier.as_deref()?.image_tokens?;
-    let images = u64::try_from(images).ok().filter(|made| *made > 0)?;
-    Some(TokenCounts {
-        output: images.saturating_mul(u64::from(each)),
-        ..TokenCounts::default()
-    })
 }
 
 /// The targets of `route` a media call, `request` asking `ask`, may go to, in order: its tier's

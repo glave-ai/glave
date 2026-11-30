@@ -18,7 +18,6 @@ fn serving(model: &str, quality: Quality, (transparent, takes_images): (bool, bo
         transparent,
         takes_images,
         output_tokens: 1_000,
-        image_tokens: None,
         edit_aspect_ratio: transparent.then(|| "auto".to_owned()),
     })
 }

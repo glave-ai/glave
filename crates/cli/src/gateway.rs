@@ -504,6 +504,7 @@ pub(crate) mod tests {
             cache_write: None,
             image_input: None,
             image_output: None,
+            per_image: None,
             per_request: None,
             long: None,
             date: jiff::civil::date(2026, 11, 24),

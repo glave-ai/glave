@@ -4,7 +4,7 @@
 //! a person's accounts are; only the models glave's price list prices are offered, and each
 //! call is charged at the list's price, since the makers say no cost. Google's, with
 //! `GLAVE_GOOGLE_KEY`, is offered, asked and priced by the ids its list names after `models/`.
-//! Each maker's own makes images, OpenAI's at the list's price and Google's at its hold.
+//! Each maker's own makes images at the list's price: OpenAI's by its tokens, Google's per image.
 
 use glave_ports::testing::{Running, any_secret};
 use glave_provider_anthropic::fake as messages;
@@ -312,7 +312,7 @@ fn the_server_s_own_openai_makes_images_through_its_images_api_at_the_list_s_pri
 }
 
 #[test]
-fn the_server_s_own_google_makes_a_low_image_from_words_alone_charged_its_hold() {
+fn the_server_s_own_google_makes_a_low_image_from_words_alone_charged_its_price_per_image() {
     let place = place("makers-gemini-images");
     std::fs::create_dir_all(&place.home).unwrap();
     let settings = "[credits]\nmonthly_limit_usd = 10\n";
@@ -337,16 +337,15 @@ fn the_server_s_own_google_makes_a_low_image_from_words_alone_charged_its_hold()
     let thread = api.call("thread/start", json!({}))["result"]["thread"]["id"].clone();
     let said = api.turn(&thread, "sketch me a red circle").concat();
     assert!(said.contains("Sketched."), "{said}");
-    // Two answers of Gemini 4 Hydrogen, and the image at its hold, since Google says nothing of
-    // the thinking it bills beside it: the tier's 4,096 tokens made at $30 a million, and its
-    // few words at $1.50.
+    // Two answers of Gemini 4 Hydrogen, and the image at the list's price for one at 1K,
+    // $0.0336, since Google's answer counts no tokens.
     let credits = api.call("credits/get", json!({}));
     let balance = &credits["result"]["credits"]["account"]["balance"]["nanos"];
-    let image = 1_000_000_000 - 2 * HYDROGEN - balance.as_i64().unwrap();
-    let made = 4_096 * 30_000;
-    assert!(
-        (made..made + 1_000 * 1_500).contains(&image),
-        "{image}: {credits}"
+    let image = 33_600_000;
+    assert_eq!(
+        balance,
+        &json!(1_000_000_000 - 2 * HYDROGEN - image),
+        "{credits}"
     );
     let asked = gemini.received();
     assert!(

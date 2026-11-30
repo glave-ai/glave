@@ -143,19 +143,21 @@ fn a_media_call_left_unanswered_is_charged_its_hold_and_one_refused_nothing() {
 }
 
 #[test]
-fn a_media_answer_that_says_nothing_of_what_it_used_is_charged_its_hold() {
+fn a_media_answer_that_says_nothing_of_what_it_used_is_charged_its_hold_as_its_receipt_says() {
     let credits = funded(1_000);
     let fake = Fake::new("images");
     fake.script
         .lock()
         .unwrap()
         .push_back(Ok(answer("images", "painter", 0, 0)));
-    block_on!(
+    let made = block_on!(
         painting(&fake, &credits)
             .make(&paid(request(Purpose::ImageGenerate)), &MediaAsk::default())
     )
     .unwrap();
     assert_eq!(balance(&credits), 1_000 - HELD, "never nothing");
+    let receipt = made.completion.cost.unwrap();
+    assert_eq!(receipt.amount, dollars(HELD), "what was charged");
 }
 
 #[test]
@@ -264,7 +266,6 @@ fn an_image_at_openai_is_held_and_charged_at_the_list_s_prices_its_images_in_apa
             transparent: true,
             takes_images: true,
             output_tokens: 8_192,
-            image_tokens: None,
             edit_aspect_ratio: None,
         });
     let routes = Routes::new(vec![Fake::new("chat").target("m")])
@@ -294,16 +295,17 @@ fn an_image_at_openai_is_held_and_charged_at_the_list_s_prices_its_images_in_apa
     assert!(charged.price_list.starts_with("glave "), "{charged:?}");
     assert_eq!(balance(&credits), 1 + 1_000_000_000 - cost);
 
-    // An answer that says nothing of what it used is charged what was held, never nothing.
+    // An answer that says nothing of what it used, with no price for each image, is charged what
+    // was held, never nothing, and its receipt says so.
     let unsaid = answer("openai", "gpt-image-2.6-flare", 0, 0);
     openai.script.lock().unwrap().push_back(Ok(unsaid));
     let made = block_on!(gateway.make(&asked, &MediaAsk::default())).unwrap();
-    assert_eq!(made.completion.cost, None, "its receipt says no cost");
+    assert_eq!(made.completion.cost.unwrap().amount, dollars(held));
     assert_eq!(balance(&credits), 1 + 1_000_000_000 - cost - held);
 }
 
 #[test]
-fn an_image_at_google_is_priced_by_its_tokens_else_per_image_and_with_none_charged_its_hold() {
+fn an_image_at_google_is_priced_by_its_tokens_else_per_image_and_charged_what_its_receipt_says() {
     const GOOGLE: &str = "generativelanguage.googleapis.com";
     let credits = funded(1_000_000_000);
     let google = Fake::new(GOOGLE);
@@ -316,7 +318,6 @@ fn an_image_at_google_is_priced_by_its_tokens_else_per_image_and_with_none_charg
             transparent: false,
             takes_images: false,
             output_tokens: 4_096,
-            image_tokens: Some(1_120),
             edit_aspect_ratio: None,
         });
     let routes = Routes::new(vec![Fake::new("chat").target("m")])
@@ -339,20 +340,18 @@ fn an_image_at_google_is_priced_by_its_tokens_else_per_image_and_with_none_charg
     assert_eq!(made.completion.cost.unwrap().amount, dollars(cost));
     assert_eq!(balance(&credits), 1_000_000_000 - cost);
 
-    // One that counts none, as the Gemini API's `images/generations` answers: its receipt says
-    // the list's price of the one image made, the 1,120 tokens a 1K image counts at $30, $0.0336
-    // as Google's page says; and credits charge its hold, since the thinking Google bills beside
-    // the image goes unsaid: its words' 5 tokens at $1.50, and the tier's 4,096 made at $30.
+    // One that counts none, as the Gemini API's `images/generations` answers: its one image at
+    // the list's price for one at 1K, $0.0336, as Google's page says, which its receipt says and
+    // credits charge, the rest of its hold let go.
     let unsaid = answer(GOOGLE, "gemini-nano-banana-2.1", 0, 0);
     google.script.lock().unwrap().push_back(Ok(unsaid));
     let made = block_on!(gateway.make(&asked, &low)).unwrap();
     let receipt = made.completion.cost.unwrap();
     assert_eq!(receipt.amount, dollars(33_600_000));
     assert!(receipt.price_list.starts_with("glave "), "{receipt:?}");
-    let held = 5 * 1_500 + 4_096 * 30_000;
     assert_eq!(
         balance(&credits),
-        1_000_000_000 - cost - held,
-        "never less than billed"
+        1_000_000_000 - cost - 33_600_000,
+        "charged what its receipt says"
     );
 }
