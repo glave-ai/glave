@@ -193,9 +193,10 @@ async fn listed(
     now: At,
 ) -> Result<(Catalog, Option<ApiError>), ApiError> {
     let endpoint = endpoint_of(account, "").ok_or_else(|| invalid(super::NOT_AN_ADDRESS))?;
-    let mut models = check::models(account, &endpoint)
+    let listing = check::listing(account.kind, &endpoint)
         .await
         .map_err(|error| refused(account, &error))?;
+    let mut models = check::offered(account.kind, account.url.as_deref(), &listing);
     if models.is_empty() {
         return Err(provider_failed(
             Failure::UnknownModel,
@@ -252,7 +253,7 @@ async fn listed(
         }
         images
     } else {
-        Vec::new()
+        check::images(account.kind, &listing)
     };
     let catalog = Catalog {
         kind: account.kind,

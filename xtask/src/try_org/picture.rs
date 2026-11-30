@@ -1,7 +1,7 @@
 //! The picture try-org's stand-in makes for every image it is asked for, as OpenRouter's image
-//! API answers: a PNG drawn here, a checkerboard in two greys, its rows stored as they are
-//! (PNG's deflate allows that), so a person can see an image arrive, drawn and saved, with no
-//! account, network or cost.
+//! API answers and as OpenAI's own Images API does: a PNG drawn here, a checkerboard in two
+//! greys, its rows stored as they are (PNG's deflate allows that), so a person can see an image
+//! arrive, drawn and saved, with no account, network or cost.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -20,6 +20,19 @@ pub(crate) fn answer() -> Value {
         "created": 1_791_000_000,
         "data": [{"b64_json": STANDARD.encode(png()), "media_type": "image/png"}],
         "usage": {"prompt_tokens": 20, "completion_tokens": 1_024, "total_tokens": 1_044, "cost": cost},
+    })
+}
+
+/// The answer to OpenAI's own `POST /images/generations` and `POST /images/edits`: the same
+/// picture, and what it used as OpenAI counts it, images in apart from text, and no cost, as a
+/// maker's answers say none, so glave's list prices it.
+pub(crate) fn from_openai() -> Value {
+    json!({
+        "created": 1_791_000_000,
+        "data": [{"b64_json": STANDARD.encode(png())}],
+        "output_format": "png",
+        "usage": {"input_tokens": 20, "input_tokens_details": {"text_tokens": 20, "image_tokens": 0},
+            "output_tokens": 1_024, "total_tokens": 1_044},
     })
 }
 
@@ -112,5 +125,8 @@ mod tests {
         let answer = answer();
         assert_eq!(answer["usage"]["cost"], 0.04);
         assert_eq!(answer["data"][0]["media_type"], "image/png");
+        let direct = from_openai();
+        assert_eq!(direct["data"][0]["b64_json"], answer["data"][0]["b64_json"]);
+        assert_eq!(direct["usage"].get("cost"), None, "a maker says no cost");
     }
 }

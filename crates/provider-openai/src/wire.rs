@@ -224,7 +224,7 @@ struct FileData {
 impl ContentPart {
     /// `file`, which `part` names, sent inline: an image as one, a PDF as a file.
     fn inline(file: &InlineFile, part: &Part) -> Self {
-        let url = format!("data:{};base64,{}", file.media_type, file.data);
+        let url = file.data_url();
         if !file.is_pdf() {
             return Self::ImageUrl {
                 image_url: ImageUrl { url },

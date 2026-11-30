@@ -77,6 +77,7 @@ pub(crate) fn drawing(answers: Vec<Completion>) -> ScriptedModel {
             data: PIXEL.into(),
         }],
         completion: answer(None, None),
+        images_in: 0,
     };
     ScriptedModel::new(answers).making(Ok(made))
 }

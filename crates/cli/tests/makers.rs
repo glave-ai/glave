@@ -234,3 +234,73 @@ fn google_is_offered_asked_and_charged_by_the_ids_its_list_names_after_models() 
         "Google's key, as a bearer token, on every request"
     );
 }
+
+/// A one-pixel PNG, as an image model sends it, in base64.
+const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+#[test]
+fn the_server_s_own_openai_makes_images_through_its_images_api_at_the_list_s_price() {
+    let place = place("makers-images");
+    std::fs::create_dir_all(&place.home).unwrap();
+    let settings = "[credits]\nmonthly_limit_usd = 10\n";
+    std::fs::write(place.home.join("config.toml"), settings).unwrap();
+    choose(&place, "permissions", "\"full-access\"");
+    choose(&place, "project_memory", "\"off\"");
+    // OpenAI's own answer: what it read and made, as its Images API counts them, and no cost.
+    let drawn = json!({"created": 1, "data": [{"b64_json": PIXEL}], "output_format": "png",
+        "usage": {"input_tokens": 50, "output_tokens": 6_240,
+            "input_tokens_details": {"text_tokens": 50, "image_tokens": 0}}});
+    let asked = json!({"prompt": "a red circle"});
+    // OpenAI's list of models, GPT Image among them, which its image tiers are offered by.
+    let listed = json!({"object": "list", "data": [
+        {"id": "gpt-6.1-sol", "object": "model", "created": 2, "owned_by": "openai"},
+        {"id": "gpt-image-2.6-flare", "object": "model", "created": 1, "owned_by": "system"},
+    ]});
+    let gpt = FakeServer::start(vec![
+        chat::Reply::Status(200, listed.to_string()),
+        chat::Reply::tool_call("call_1", "image_generate", &asked),
+        chat::Reply::Status(200, drawn.to_string()),
+        chat::Reply::text("Drawn."),
+    ])
+    .unwrap();
+    let key = any_secret();
+    let env = [
+        ("GLAVE_OPENAI_KEY", key.as_str()),
+        ("GLAVE_OPENAI_URL", gpt.url()),
+    ];
+    let (_served, url, _) = serve_http_at(&place, "http://127.0.0.1:9/v1", &[], &env);
+    let api = Api::new(&place, &url);
+    assert_eq!(offered(&api), ["gpt-6.1-sol"]);
+    let (added, said) = at_the_terminal(&place)(&["credits", "add", "1", "--reference", "o-1"]);
+    assert!(added, "{said}");
+
+    let thread = api.call("thread/start", json!({}))["result"]["thread"]["id"].clone();
+    let said = api.turn(&thread, "draw me a red circle").concat();
+    assert!(said.contains("Drawn."), "{said}");
+    // Two answers of GPT-6.1 Sol, and the image at GPT Image 2.6 Flare's: 50 tokens of words at
+    // $5 a million and 6,240 made at $30.
+    let image = 50 * 5_000 + 6_240 * 30_000;
+    let credits = api.call("credits/get", json!({}));
+    let balance = &credits["result"]["credits"]["account"]["balance"]["nanos"];
+    assert_eq!(
+        balance,
+        &json!(1_000_000_000 - 2 * EACH - image),
+        "{credits}"
+    );
+    let asked = gpt.received();
+    assert_eq!(asked[2].line, "POST /v1/images/generations");
+    let sent = &asked[2].body;
+    assert_eq!(
+        (&sent["model"], &sent["quality"], &sent["size"]),
+        (
+            &json!("gpt-image-2.6-flare"),
+            &json!("high"),
+            &json!("1024x1024")
+        )
+    );
+    let bearer = format!("Bearer {key}");
+    assert!(
+        asked[2].authorization.as_deref() == Some(bearer.as_str()),
+        "OpenAI's key"
+    );
+}

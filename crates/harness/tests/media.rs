@@ -66,6 +66,7 @@ fn made(image: &[u8]) -> Made {
             served: None,
             upstream: None,
         },
+        images_in: 0,
     }
 }
 

@@ -174,6 +174,11 @@ impl InlineFile {
     pub fn is_pdf(&self) -> bool {
         self.media_type == PDF
     }
+
+    /// It as a `data:` URL (RFC 2397), as OpenAI-compatible APIs take a file sent inline.
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.media_type, self.data)
+    }
 }
 
 impl ModelRequest {

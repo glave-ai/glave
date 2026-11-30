@@ -12,10 +12,11 @@
 //! answers as OpenRouter too (`router.rs`), for an OpenRouter account connected with any key,
 //! its image API with a picture of its own (`picture.rs`). Under [`OPENAI`] it answers as
 //! OpenAI's own API, a maker's, for the server's own account there and an OpenAI account
-//! connected with any key: its models, two of them in glave's price list and one not, and
-//! answers that say what they used and no cost, as a maker's do, so glave's list prices them.
-//! Under [`GOOGLE`] it answers as the Gemini API's OpenAI-compatible endpoint the same way, its
-//! models listed as Google lists them, each id after `models/`.
+//! connected with any key: its models, two of them in glave's price list and one not, its
+//! Images API with the same picture, and answers that say what they used and no cost, as a
+//! maker's do, so glave's list prices them. Under [`GOOGLE`] it answers as the Gemini API's
+//! OpenAI-compatible endpoint the same way, but for images, its models listed as Google lists
+//! them, each id after `models/`.
 
 use glave_ports::testing::{FakeHttp, Received};
 use serde_json::json;
@@ -139,8 +140,16 @@ pub(crate) const OPENROUTER: &str = "/api/v1";
 pub(crate) const OPENAI: &str = "/openai/v1";
 
 /// The models it lists as OpenAI's: two glave's price list prices, then one it doesn't, which a
-/// glave that keeps credits does not offer.
-const OPENAI_MODELS: [&str; 3] = ["gpt-6.1-terra", "gpt-6-luna", "gpt-try-org-preview"];
+/// glave that keeps credits does not offer; then the GPT Image models glave's image tiers make
+/// images with at OpenAI.
+const OPENAI_MODELS: [&str; 6] = [
+    "gpt-6.1-terra",
+    "gpt-6-luna",
+    "gpt-try-org-preview",
+    "gpt-image-1-mini",
+    "gpt-image-2.6-flare",
+    "gpt-image-2.6-sunburst",
+];
 
 /// Where under the stand-in's address it answers as the Gemini API's OpenAI-compatible
 /// endpoint.
@@ -173,6 +182,8 @@ pub(crate) fn start() -> Result<FakeHttp, String> {
             Some(makers_models(&GOOGLE_MODELS, "google"))
         } else if method == "POST" && path == format!("{OPENROUTER}/images") {
             Some(super::picture::answer())
+        } else if method == "POST" && path.starts_with(&format!("{OPENAI}/images/")) {
+            Some(super::picture::from_openai())
         } else if method == "GET" && path.starts_with(SEARCH) {
             Some(found())
         } else {

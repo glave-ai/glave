@@ -4,7 +4,8 @@
 //! settings add for the model (its `quality`, its `resolution`) and, at OpenRouter, the
 //! providers the person's filters leave; one JSON
 //! answer with each image in base64 and what it cost. No standard covers making images, and
-//! the image models glave defaults to are served by nothing else at OpenRouter.
+//! the image models glave defaults to are served by nothing else at OpenRouter. At OpenAI
+//! itself, its own Images API instead (`openai.rs`).
 
 use glave_event::{ModelRef, Part, StopReason};
 use glave_ports::auth::{not_encoded, not_json};
@@ -19,6 +20,8 @@ use serde_json::{Map, Value};
 use crate::assemble::usage_and_cost;
 use crate::client::OpenAiCompatible;
 use crate::wire::sort_name;
+
+mod openai;
 
 /// The largest answer read: a few images of several megapixels, in base64.
 const MOST_ANSWER: usize = 128 << 20;
@@ -75,6 +78,9 @@ struct ImagesAnswer {
     data: Vec<Image>,
     #[serde(default)]
     usage: Option<Box<RawValue>>,
+    /// What every image is, where the answer says it of them all (OpenAI's `png`).
+    #[serde(default)]
+    output_format: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -85,26 +91,39 @@ struct Image {
 }
 
 impl OpenAiCompatible {
-    /// Makes the image `request` asks, `ask` beside it, through the image API.
+    /// Makes the image `request` asks, `ask` beside it, through the image API: OpenAI's own
+    /// at OpenAI, else OpenRouter's.
     pub(crate) async fn images(
         &self,
         request: &ModelRequest,
         ask: &MediaAsk,
     ) -> Result<Made, ProviderError> {
-        let body =
-            serde_json::to_vec(&images_request(request, ask)?).map_err(|e| not_encoded(&e))?;
-        let url = format!("{}/images", self.base);
+        let own = self.provider == "openai";
+        let (url, body) = if own {
+            openai::request(&self.base, request, ask)?
+        } else {
+            let body = serde_json::to_vec(&images_request(request, ask)?);
+            let body = body.map_err(|e| not_encoded(&e))?;
+            (format!("{}/images", self.base), body)
+        };
         let response = self.post(&url, body).await?;
         let answer = self.whole(response, &url, MOST_ANSWER).await?;
         let answer: ImagesAnswer =
             serde_json::from_slice(&answer).map_err(|e| not_json(&url, &e))?;
         // An answer with no image is still billed as it says: its files are none.
-        let (usage, cost) = usage_and_cost(answer.usage.as_deref(), false, &self.provider)?;
+        let used = answer.usage.as_deref();
+        let (usage, cost, images_in) = if own {
+            openai::usage(used)?
+        } else {
+            let (usage, cost) = usage_and_cost(used, false, &self.provider)?;
+            (usage, cost, 0)
+        };
+        let all = answer.output_format.as_deref().and_then(openai::media_type);
         let files = answer
             .data
             .into_iter()
             .map(|image| MadeFile {
-                media_type: image.media_type,
+                media_type: image.media_type.or_else(|| all.clone()),
                 data: image.b64_json,
             })
             .collect();
@@ -123,7 +142,11 @@ impl OpenAiCompatible {
             served: None,
             upstream: None,
         };
-        Ok(Made { files, completion })
+        Ok(Made {
+            files,
+            completion,
+            images_in,
+        })
     }
 }
 
@@ -134,23 +157,8 @@ pub(crate) fn images_request<'a>(
     request: &'a ModelRequest,
     ask: &'a MediaAsk,
 ) -> Result<ImagesRequest<'a>, ProviderError> {
-    let mut prompt = String::new();
-    let mut input_references = Vec::new();
-    for part in request.messages.iter().flat_map(parts) {
-        match part {
-            Part::Text { text } => prompt.push_str(text),
-            Part::File { .. } => {
-                let Some(file) = request.inline(part) else {
-                    return Err(ProviderError::Unserved {
-                        failure: Failure::Rejected,
-                        reason: "an image the call names was not sent with it".to_owned(),
-                    });
-                };
-                input_references.push(reference(file));
-            }
-            Part::Reasoning { .. } => {}
-        }
-    }
+    let (prompt, images) = prompt_and_images(request)?;
+    let input_references = images.into_iter().map(reference).collect();
     Ok(ImagesRequest {
         model: &request.model,
         prompt,
@@ -172,11 +180,34 @@ fn parts(message: &Message) -> &[Part] {
     }
 }
 
+/// The text of `request`'s message, its prompt, and the images it sends in, in order: an
+/// edit's image, then its references.
+fn prompt_and_images(request: &ModelRequest) -> Result<(String, Vec<&InlineFile>), ProviderError> {
+    let mut prompt = String::new();
+    let mut images = Vec::new();
+    for part in request.messages.iter().flat_map(parts) {
+        match part {
+            Part::Text { text } => prompt.push_str(text),
+            Part::File { .. } => {
+                let Some(file) = request.inline(part) else {
+                    return Err(ProviderError::Unserved {
+                        failure: Failure::Rejected,
+                        reason: "an image the call names was not sent with it".to_owned(),
+                    });
+                };
+                images.push(file);
+            }
+            Part::Reasoning { .. } => {}
+        }
+    }
+    Ok((prompt, images))
+}
+
 fn reference(file: &InlineFile) -> Reference {
     Reference {
         kind: "image_url",
         image_url: Url {
-            url: format!("data:{};base64,{}", file.media_type, file.data),
+            url: file.data_url(),
         },
     }
 }

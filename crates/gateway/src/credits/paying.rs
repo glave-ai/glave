@@ -78,13 +78,13 @@ impl<'a> Paying<'a> {
     }
 
     /// Counts what the call cost, `cost` when its provider says it in dollars, else `counts`
-    /// at its price, in the hold's place, and writes it to the store. Counts that say nothing
-    /// was used are counted as [`Self::unmetered`] says; counts that are `estimated` (a stream
-    /// that ended early) with no less output than came.
+    /// at its price, `images_in` of them images sent in, in the hold's place, and writes it to
+    /// the store. Counts that say nothing was used are counted as [`Self::unmetered`] says;
+    /// counts that are `estimated` (a stream that ended early) with no less output than came.
     pub(crate) async fn settle(
         self,
         cost: Option<Money>,
-        (counts, estimated): (TokenCounts, bool),
+        (counts, images_in, estimated): (TokenCounts, u64, bool),
     ) {
         let cost = cost.and_then(in_dollars).unwrap_or_else(|| {
             if counts == TokenCounts::default() {
@@ -96,9 +96,9 @@ impl<'a> Paying<'a> {
                     output: counts.output.max(self.came()),
                     ..counts
                 };
-                self.price.nanos(&counts)
+                self.price.nanos(&counts, images_in)
             } else {
-                self.price.nanos(&counts)
+                self.price.nanos(&counts, images_in)
             }
         });
         self.counted(cost).await;
@@ -142,7 +142,7 @@ impl<'a> Paying<'a> {
             output: self.came(),
             ..TokenCounts::default()
         };
-        self.price.nanos(&counts)
+        self.price.nanos(&counts, 0)
     }
 
     /// The tokens of its answer that came so far.

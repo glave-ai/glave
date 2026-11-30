@@ -5,10 +5,13 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use glave_event::{Body, CostKind, Principal};
-use glave_gateway::{Credits, Gateway, Routes};
+use glave_event::{BlobRef, Body, CostKind, Part, Principal};
+use glave_gateway::{Credits, Gateway, PriceList, Routes, Tier};
 use glave_ports::testing::FaultyLog;
-use glave_ports::{EventLog as _, MediaAsk, ModelProvider, ProviderError, Purpose, Scope};
+use glave_ports::{
+    EventLog as _, InlineFile, MediaAsk, Message, ModelProvider, ModelRequest, ProviderError,
+    Purpose, Quality, Scope, Unpaid,
+};
 
 use crate::support::{
     Fake, answer, balance, block_on, cancelled_once_sent, dollars, funded, funded_on, org, paid,
@@ -220,4 +223,79 @@ fn where_credits_are_kept_a_media_tool_is_served_only_when_a_model_of_it_is_pric
     assert!(paying.serves(Purpose::Main));
     let priced = painting(&Fake::new("images"), &credits);
     assert!(priced.serves(Purpose::ImageGenerate));
+}
+
+/// An edit of one image, sent in with the call, that says whose work it is.
+fn editing_one() -> ModelRequest {
+    let mut asked = paid(request(Purpose::ImageEdit));
+    let image = BlobRef {
+        sha256: glave_ports::digest(b"png"),
+        bytes: 3,
+        media_type: "image/png".into(),
+    };
+    if let Some(Message::User { parts }) = asked.messages.first_mut() {
+        parts.push(Part::File {
+            blob: image.clone(),
+            name: None,
+            resized: None,
+        });
+    }
+    asked.files.push(InlineFile {
+        sha256: image.sha256,
+        media_type: image.media_type,
+        data: "cG5n".into(),
+    });
+    asked
+}
+
+#[test]
+fn an_image_at_openai_is_held_and_charged_at_the_list_s_prices_its_images_in_apart() {
+    let credits = funded(1);
+    let mut openai = Fake::new("openai");
+    Arc::get_mut(&mut openai).unwrap().images_in = 6_000;
+    let answered = answer("openai", "gpt-image-2.6-flare", 6_050, 6_240);
+    openai.script.lock().unwrap().push_back(Ok(answered));
+    let list = PriceList::built_in().unwrap();
+    let flare = list
+        .priced(openai.target("gpt-image-2.6-flare"))
+        .in_tier(Tier {
+            quality: Quality::Medium,
+            settings: serde_json::Map::new(),
+            transparent: true,
+            output_tokens: 8_192,
+            edit_aspect_ratio: None,
+        });
+    let routes = Routes::new(vec![Fake::new("chat").target("m")])
+        .unwrap()
+        .with_route(Purpose::ImageEdit, vec![flare])
+        .unwrap();
+    let gateway = Gateway::new(routes).with_credits(Arc::clone(&credits));
+    let asked = editing_one();
+
+    // Held: its words' 5 tokens at $5 a million, the image at the most one reads, 8,192 tokens,
+    // at $8 for images in, and the tier's 8,192 tokens made at $30.
+    let short = block_on!(gateway.make(&asked, &MediaAsk::default())).unwrap_err();
+    let held = 5 * 5_000 + 8_192 * 8_000 + 8_192 * 30_000;
+    assert!(
+        matches!(&short, ProviderError::Unpaid(Unpaid::Short { needs, .. }) if *needs == dollars(held)),
+        "{short:?}"
+    );
+
+    // Charged: of the 6,050 tokens it read, 50 of words at $5 and 6,000 of the image at $8,
+    // and its 6,240 made at $30.
+    let by = Principal::person(person());
+    block_on!(credits.add(org(), dollars(1_000_000_000), "order-2", by)).unwrap();
+    let made = block_on!(gateway.make(&asked, &MediaAsk::default())).unwrap();
+    let cost = 50 * 5_000 + 6_000 * 8_000 + 6_240 * 30_000;
+    let charged = made.completion.cost.unwrap();
+    assert_eq!(charged.amount, dollars(cost));
+    assert!(charged.price_list.starts_with("glave "), "{charged:?}");
+    assert_eq!(balance(&credits), 1 + 1_000_000_000 - cost);
+
+    // An answer that says nothing of what it used is charged what was held, never nothing.
+    let unsaid = answer("openai", "gpt-image-2.6-flare", 0, 0);
+    openai.script.lock().unwrap().push_back(Ok(unsaid));
+    let made = block_on!(gateway.make(&asked, &MediaAsk::default())).unwrap();
+    assert_eq!(made.completion.cost, None, "its receipt says no cost");
+    assert_eq!(balance(&credits), 1 + 1_000_000_000 - cost - held);
 }

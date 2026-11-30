@@ -28,6 +28,9 @@ pub struct PriceEntry {
     /// Input written to the service's cache, where it bills that apart.
     #[serde(default, deserialize_with = "dollars")]
     pub cache_write: Option<Nanos>,
+    /// Image tokens in, for a model the maker bills images sent in apart from text.
+    #[serde(default, deserialize_with = "dollars")]
+    pub image_input: Option<Nanos>,
     /// Image tokens out, for a model the maker bills by the image token.
     #[serde(default, deserialize_with = "dollars")]
     pub image_output: Option<Nanos>,
@@ -91,6 +94,7 @@ impl PriceEntry {
             self.output,
             self.cache_read,
             self.cache_write,
+            self.image_input,
             self.image_output,
         ];
         let by_tokens = tokens.iter().any(Option::is_some) || self.long.is_some();
@@ -177,8 +181,15 @@ mod tests {
         assert_eq!(checked(r#""input": "1", "output": "2","#, page), Ok(()));
         assert_eq!(checked(r#""per_request": "0.005","#, page), Ok(()));
         assert_eq!(
-            checked(r#""input": "5", "image_output": "30","#, page),
+            checked(
+                r#""input": "5", "image_input": "8", "image_output": "30","#,
+                page
+            ),
             Ok(())
+        );
+        assert!(
+            checked(r#""image_input": "8", "image_output": "30","#, page).is_err(),
+            "images in without text in"
         );
         assert!(checked(r#""input": "1","#, page).is_err(), "no output");
         assert!(checked("", page).is_err(), "nothing priced");
