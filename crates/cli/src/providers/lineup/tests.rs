@@ -199,12 +199,13 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
 
 /// What `model/list` says `model` costs, as `lineup` offers it with `catalogs`.
 fn price_of(lineup: &Lineup, catalogs: &[Catalog], model: &str) -> Option<TokenPrice> {
+    listed(lineup, catalogs, model).price
+}
+
+/// `model`'s entry in `model/list`, as `lineup` offers it with `catalogs`.
+fn listed(lineup: &Lineup, catalogs: &[Catalog], model: &str) -> ModelInfo {
     let offered = lineup.build(&[], catalogs).unwrap().models.offered;
-    offered
-        .into_iter()
-        .find(|info| info.id == model)
-        .unwrap()
-        .price
+    offered.into_iter().find(|info| info.id == model).unwrap()
 }
 
 /// OpenAI's catalog as it lists GPT-6 Luna: with no price.
