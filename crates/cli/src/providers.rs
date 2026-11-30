@@ -123,7 +123,7 @@ impl ModelAccounts {
             by: Principal::person(self.ledger.person()),
         };
         let endpoint = endpoint_of(&account, "").ok_or_else(|| invalid(NOT_AN_ADDRESS))?;
-        let models = check::models(new.kind, &endpoint)
+        let models = check::models(&account, &endpoint)
             .await
             .map_err(|error| refused(&account, &error))?;
         let listed = At::from(SystemClock.now());
@@ -366,17 +366,21 @@ fn provider_failed(failure: Failure, message: String) -> ApiError {
     }
 }
 
-/// What the service is, in a person's words.
+/// What the service is, in a person's words: by its name where glave knows its API, else as
+/// the server at its URL.
 fn service(account: &ProviderConnected) -> String {
-    match account.kind {
-        ProviderKind::Openai => "OpenAI".to_owned(),
-        ProviderKind::Anthropic => "Anthropic".to_owned(),
-        ProviderKind::Openrouter => "OpenRouter".to_owned(),
-        ProviderKind::Compatible => format!(
+    match services::known(account.kind, account.url.as_deref()) {
+        Some(known) => service_name(known.name),
+        None => format!(
             "the server at {}",
             account.url.as_deref().unwrap_or("that URL")
         ),
     }
+}
+
+/// Whether `account` is at a server glave doesn't know the API of, whose URL the person gave.
+fn another_server(account: &ProviderConnected) -> bool {
+    services::known(account.kind, account.url.as_deref()).is_none()
 }
 
 /// Why the check of `account`'s key failed, and what to do.
@@ -397,16 +401,16 @@ fn refused(account: &ProviderConnected, error: &ProviderError) -> ApiError {
         Failure::NoCredit => {
             format!("your account at {service} has no credit left: add some there, then try again")
         }
-        Failure::Unreachable | Failure::Silent => match account.kind {
-            ProviderKind::Compatible => format!(
-                "glave could not reach {service}: check that it is running and the URL is right"
-            ),
-            _ => format!("glave could not reach {service}: check your internet connection"),
-        },
+        Failure::Unreachable | Failure::Silent if another_server(account) => format!(
+            "glave could not reach {service}: check that it is running and the URL is right"
+        ),
+        Failure::Unreachable | Failure::Silent => {
+            format!("glave could not reach {service}: check your internet connection")
+        }
         Failure::RateLimited | Failure::Unavailable => {
             format!("{service} is busy right now: try again in a minute")
         }
-        _ if account.kind == ProviderKind::Compatible => format!(
+        _ if another_server(account) => format!(
             "{service} did not answer as glave expected: check the URL is the server's API \
              address"
         ),
@@ -449,6 +453,11 @@ mod tests {
                 ),
                 ("openai", "https://api.openai.com/v1", "GLAVE_OPENAI_KEY"),
                 (
+                    "generativelanguage.googleapis.com",
+                    "https://generativelanguage.googleapis.com/v1beta/openai",
+                    "GLAVE_GOOGLE_KEY"
+                ),
+                (
                     "api.deepinfra.com",
                     "https://api.deepinfra.com/v1/openai",
                     "GLAVE_DEEPINFRA_KEY"
@@ -456,7 +465,7 @@ mod tests {
             ]
         );
         let messages = reached.iter().map(|endpoint| endpoint.claude.is_some());
-        assert_eq!(messages.collect::<Vec<_>>(), [true, false, false]);
+        assert_eq!(messages.collect::<Vec<_>>(), [true, false, false, false]);
         assert!(
             reached
                 .iter()
@@ -481,5 +490,40 @@ mod tests {
         assert_eq!(endpoint.provider.provider, "anthropic");
         assert_eq!(endpoint.key_from, KEY_FROM);
         assert_eq!(endpoint.at.as_deref(), Some(AT));
+    }
+
+    #[test]
+    fn a_refusal_names_a_service_glave_knows_and_another_server_by_its_url() {
+        let every = |name: &str| name.ends_with("_KEY").then(any_secret);
+        let makers = services::makers(&every);
+        let said = |account: &ProviderConnected, error: ProviderError| {
+            refused(account, &error).message.to_string()
+        };
+        let (google, deepinfra) = (&makers[2], &makers[3]);
+        assert_eq!(
+            said(google, ProviderError::Credentials("no".into())),
+            "Google did not accept the key in GLAVE_GOOGLE_KEY: check that it is still active"
+        );
+        assert_eq!(
+            said(deepinfra, ProviderError::Transport("refused".into())),
+            "glave could not reach DeepInfra: check your internet connection"
+        );
+        assert_eq!(
+            said(google, ProviderError::Protocol("not JSON".into())),
+            "Google did not answer as glave expected: try again shortly"
+        );
+        // A server glave doesn't know is the one at the URL the person gave.
+        let mut theirs = deepinfra.clone();
+        theirs.url = Some("http://localhost:8000/v1".to_owned());
+        assert_eq!(
+            said(&theirs, ProviderError::Transport("refused".into())),
+            "glave could not reach the server at http://localhost:8000/v1: check that it is \
+             running and the URL is right"
+        );
+        assert_eq!(
+            said(&theirs, ProviderError::Protocol("not JSON".into())),
+            "the server at http://localhost:8000/v1 did not answer as glave expected: check the \
+             URL is the server's API address"
+        );
     }
 }

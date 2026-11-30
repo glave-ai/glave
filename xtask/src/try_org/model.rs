@@ -14,7 +14,9 @@
 //! OpenAI's own API, a maker's, for the server's own account there and an OpenAI account
 //! connected with any key: its models, two of them in glave's price list and one not, its
 //! Images API with the same picture, and answers that say what they used and no cost, as a
-//! maker's do, so glave's list prices them.
+//! maker's do, so glave's list prices them. Under [`GOOGLE`] it answers as the Gemini API's
+//! OpenAI-compatible endpoint the same way, but for images, its models listed as Google lists
+//! them, each id after `models/`.
 
 use glave_ports::testing::{FakeHttp, Received};
 use serde_json::json;
@@ -126,8 +128,9 @@ const SAID: &str = "Hello from try-org's stand-in model: it answers every messag
 /// What every answer says it used, and that it cost a dime, as OpenRouter's `usage.cost` says.
 const ROUTED: &str = r#"{"prompt_tokens":100,"completion_tokens":20,"cost":0.10}"#;
 
-/// What every answer under [`OPENAI`] says it used, and no cost, as a maker's answers say none:
-/// 20,000 tokens read and 1,000 written, a few cents at the prices glave's list gives.
+/// What every answer under [`OPENAI`] and [`GOOGLE`] says it used, and no cost, as a maker's
+/// answers say none: 20,000 tokens read and 1,000 written, a few cents at the prices glave's
+/// list gives.
 const DIRECT: &str = r#"{"prompt_tokens":20000,"completion_tokens":1000}"#;
 
 /// Where under the stand-in's address it answers as OpenRouter's API.
@@ -148,12 +151,24 @@ const OPENAI_MODELS: [&str; 6] = [
     "gpt-image-2.6-sunburst",
 ];
 
+/// Where under the stand-in's address it answers as the Gemini API's OpenAI-compatible
+/// endpoint.
+pub(crate) const GOOGLE: &str = "/google/v1beta/openai";
+
+/// The models it lists as Google's, as the Gemini API's list names them: two glave's price list
+/// prices, then one it doesn't.
+const GOOGLE_MODELS: [&str; 3] = [
+    "models/gemini-4-hydrogen",
+    "models/gemini-4-neon",
+    "models/gemini-try-org-preview",
+];
+
 /// Starts the stand-in, answering until it is dropped: a chat anywhere, OpenRouter's lists
-/// under [`OPENROUTER`], OpenAI's under [`OPENAI`].
+/// under [`OPENROUTER`], OpenAI's under [`OPENAI`], Google's under [`GOOGLE`].
 pub(crate) fn start() -> Result<FakeHttp, String> {
     FakeHttp::answering_requests(move |request| {
         let (method, path) = (request.method.as_str(), request.path.as_str());
-        let usage = if path.starts_with(OPENAI) {
+        let usage = if path.starts_with(OPENAI) || path.starts_with(GOOGLE) {
             DIRECT
         } else {
             ROUTED
@@ -162,7 +177,9 @@ pub(crate) fn start() -> Result<FakeHttp, String> {
         let listed = if method == "GET" && path.starts_with(OPENROUTER) {
             super::router::answer(path)
         } else if method == "GET" && path == format!("{OPENAI}/models") {
-            Some(openai_models())
+            Some(makers_models(&OPENAI_MODELS, "openai"))
+        } else if method == "GET" && path == format!("{GOOGLE}/models") {
+            Some(makers_models(&GOOGLE_MODELS, "google"))
         } else if method == "POST" && path == format!("{OPENROUTER}/images") {
             Some(super::picture::answer())
         } else if method == "POST" && path.starts_with(&format!("{OPENAI}/images/")) {
@@ -199,11 +216,11 @@ pub(crate) fn start() -> Result<FakeHttp, String> {
     .map_err(|err| format!("could not start the stand-in model: {err}"))
 }
 
-/// OpenAI's list of models, as its own API answers `GET /v1/models`: ids, no prices. Made the
-/// same day, so glave keeps their order.
-fn openai_models() -> serde_json::Value {
-    let listed = OPENAI_MODELS.iter().map(
-        |id| json!({"id": id, "object": "model", "created": 1_800_000_000, "owned_by": "openai"}),
+/// A maker's list of the models `ids`, owned by `owner`, as OpenAI's own API answers
+/// `GET /v1/models`: ids, no prices. Made the same day, so glave keeps their order.
+fn makers_models(ids: &[&str], owner: &str) -> serde_json::Value {
+    let listed = ids.iter().map(
+        |id| json!({"id": id, "object": "model", "created": 1_800_000_000, "owned_by": owner}),
     );
     json!({"object": "list", "data": listed.collect::<Vec<_>>()})
 }
@@ -282,14 +299,13 @@ mod tests {
         let direct = events(&calling(ASKING_TOOL, "{}", DIRECT));
         assert_eq!(direct[1]["usage"]["prompt_tokens"], 20_000);
         assert_eq!(direct[1]["usage"].get("cost"), None, "a maker says no cost");
-        let listed = openai_models();
-        let ids: Vec<&str> = listed["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|model| model["id"].as_str())
-            .collect();
-        assert_eq!(ids, OPENAI_MODELS);
+        let ids = |listed: &serde_json::Value| -> Vec<String> {
+            let models = listed["data"].as_array().unwrap().iter();
+            let ids = models.filter_map(|model| model["id"].as_str());
+            ids.map(str::to_owned).collect()
+        };
+        assert_eq!(ids(&makers_models(&OPENAI_MODELS, "openai")), OPENAI_MODELS);
+        assert_eq!(ids(&makers_models(&GOOGLE_MODELS, "google")), GOOGLE_MODELS);
     }
 
     fn sent(body: &serde_json::Value) -> Received {

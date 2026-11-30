@@ -196,7 +196,7 @@ async fn listed(
     let listing = check::listing(account.kind, &endpoint)
         .await
         .map_err(|error| refused(account, &error))?;
-    let mut models = check::offered(account.kind, &listing);
+    let mut models = check::offered(account.kind, account.url.as_deref(), &listing);
     if models.is_empty() {
         return Err(provider_failed(
             Failure::UnknownModel,

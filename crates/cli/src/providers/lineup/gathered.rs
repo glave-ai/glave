@@ -100,6 +100,7 @@ impl<'c> Gathered<'c> {
         let catalog = crate::providers::catalog_of(account, catalogs);
         let providers: Arc<[CatalogProvider]> =
             catalog.map_or_else(Arc::default, |catalog| catalog.providers.clone().into());
+        let order = rank(account.kind, account.url.as_deref());
         let mut kept = None;
         for model in allowed {
             let target = target_at(&handle, &provider, model, catalog, &providers);
@@ -113,7 +114,7 @@ impl<'c> Gathered<'c> {
             kept.get_or_insert(model);
             self.about
                 .insert(target.name.clone(), (catalog, service_name(&provider)));
-            self.targets.push((rank(account.kind), target));
+            self.targets.push((order, target));
         }
         let server_s = matches!(whose, Whose::Server);
         if self.own_images.is_empty() && server_s && account.kind == ProviderKind::Openai {
