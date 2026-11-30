@@ -48,6 +48,16 @@ const ALL: [&str; 3] = [
     "gpt-image-2.6-sunburst",
 ];
 
+/// Every tier at OpenAI's own API, its list showing all of their models, with OpenRouter's
+/// behind them.
+fn at_openai_and_openrouter(prices: &PriceList) -> Vec<Serving> {
+    let none: Arc<[CatalogProvider]> = Arc::from([]);
+    let own = at_openai(&handle(), Some(&openai(&ALL)), prices);
+    own.into_iter()
+        .chain(at_openrouter(&handle(), None, &none))
+        .collect()
+}
+
 #[test]
 fn each_image_tool_has_the_three_tiers_priced_from_the_catalog_s_image_models() {
     let mut flare = CatalogModel::new("openai/gpt-image-2.6-flare");
@@ -92,13 +102,8 @@ fn each_image_tool_has_the_three_tiers_priced_from_the_catalog_s_image_models() 
 
 #[test]
 fn openai_s_own_api_serves_its_models_before_openrouter_and_stands_in_after_every_other() {
-    let none: Arc<[CatalogProvider]> = Arc::from([]);
     let prices = PriceList::built_in().unwrap();
-    let catalog = openai(&ALL);
-    let both = at_openai(&handle(), Some(&catalog), &prices)
-        .into_iter()
-        .chain(at_openrouter(&handle(), None, &none));
-    let both = routes(both, &Constraints::default());
+    let both = routes(at_openai_and_openrouter(&prices), &Constraints::default());
     assert_eq!(
         names(&both),
         [
@@ -116,8 +121,9 @@ fn openai_s_own_api_serves_its_models_before_openrouter_and_stands_in_after_ever
     assert_eq!(price(2).input_per_mtok, Nanos::new(5_000_000_000));
     assert_eq!(price(1).input_per_mtok, Nanos::new(2_000_000_000), "Mini's");
 
+    let all = openai(&ALL);
     let alone = routes(
-        at_openai(&handle(), Some(&catalog), &prices),
+        at_openai(&handle(), Some(&all), &prices),
         &Constraints::default(),
     );
     let at_openai_alone = [
@@ -144,12 +150,8 @@ fn openai_s_own_api_serves_its_models_before_openrouter_and_stands_in_after_ever
 
 #[test]
 fn a_policy_that_refuses_openai_s_image_models_leaves_each_tier_to_openrouter() {
-    let none: Arc<[CatalogProvider]> = Arc::from([]);
     let prices = PriceList::built_in().unwrap();
-    let catalog = openai(&ALL);
-    let both = at_openai(&handle(), Some(&catalog), &prices)
-        .into_iter()
-        .chain(at_openrouter(&handle(), None, &none));
+    let both = at_openai_and_openrouter(&prices);
     let policy = "version = 1\n[models]\ndeny = [\"openai/gpt-image-*\"]\n";
     let path = std::path::Path::new(glave_config::policy::ORGANIZATION_POLICY);
     let refusing = glave_config::policy::constraints(policy, path).unwrap();
