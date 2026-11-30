@@ -197,16 +197,14 @@ fn the_server_s_makers_are_offered_as_a_person_s_accounts_and_only_priced_models
     assert_eq!(offered(&one, &catalogs), ["gpt-6-luna"]);
 }
 
-/// What `model/list` says `model` costs, as `lineup` offers it with `catalogs`, and the price
-/// list it says that is from.
-fn listed_price(
-    lineup: &Lineup,
-    catalogs: &[Catalog],
-    model: &str,
-) -> (Option<TokenPrice>, Option<String>) {
+/// What `model/list` says `model` costs, as `lineup` offers it with `catalogs`.
+fn price_of(lineup: &Lineup, catalogs: &[Catalog], model: &str) -> Option<TokenPrice> {
     let offered = lineup.build(&[], catalogs).unwrap().models.offered;
-    let info = offered.into_iter().find(|info| info.id == model).unwrap();
-    (info.price, info.price_list)
+    offered
+        .into_iter()
+        .find(|info| info.id == model)
+        .unwrap()
+        .price
 }
 
 /// OpenAI's catalog as it lists GPT-6 Luna: with no price.
@@ -214,32 +212,30 @@ fn luna_at_openai() -> [Catalog; 1] {
     [catalog(ProviderKind::Openai, None, &["gpt-6-luna"], false)]
 }
 
+/// GPT-6 Luna at OpenAI, as glave's list has it from OpenAI's page: $0.10 a million tokens in,
+/// $0.01 from the cache, $0.50 out.
+const LUNA: TokenPrice = TokenPrice {
+    input: Nanos::new(100_000_000),
+    output: Nanos::new(500_000_000),
+    cache_read: Some(Nanos::new(10_000_000)),
+};
+
 #[test]
-fn model_list_says_a_price_from_glave_s_list_and_names_the_list() {
+fn model_list_says_the_price_glave_s_list_prices_a_call_at() {
     let luna = makers(&["GLAVE_OPENAI_KEY"]);
-    let (price, list) = listed_price(&luna, &luna_at_openai(), "gpt-6-luna");
-    // As OpenAI's page says: $0.10 a million tokens in, $0.01 from the cache, $0.50 out.
-    let page = TokenPrice {
-        input: Nanos::new(100_000_000),
-        output: Nanos::new(500_000_000),
-        cache_read: Some(Nanos::new(10_000_000)),
-    };
-    assert_eq!(price, Some(page));
-    let list = list.unwrap();
-    assert!(list.starts_with("glave 20"), "{list}");
+    assert_eq!(price_of(&luna, &luna_at_openai(), "gpt-6-luna"), Some(LUNA));
 }
 
 #[test]
-fn model_list_says_a_price_the_server_s_settings_set_over_glave_s_list_and_names_them() {
+fn model_list_says_the_price_the_server_s_settings_set_over_glave_s_list() {
     let mut luna = makers(&["GLAVE_OPENAI_KEY"]);
     luna.prices = vec![crate::gateway::tests::payer_s("openai", "gpt-6-luna")];
-    let (price, list) = listed_price(&luna, &luna_at_openai(), "gpt-6-luna");
+    let price = price_of(&luna, &luna_at_openai(), "gpt-6-luna");
     assert_eq!(price, Some(ONE_IN_TWO_OUT));
-    assert_eq!(list.as_deref(), Some("the server's settings"));
 }
 
 #[test]
-fn model_list_says_a_price_from_the_service_s_catalog_and_names_the_catalog() {
+fn model_list_says_the_price_the_service_s_catalog_prices_a_call_at() {
     let routed = lineup(OPENROUTER, "openrouter", "vendor/main");
     let openrouter = [catalog(
         ProviderKind::Openrouter,
@@ -247,9 +243,53 @@ fn model_list_says_a_price_from_the_service_s_catalog_and_names_the_catalog() {
         &["vendor/main"],
         true,
     )];
-    let (price, list) = listed_price(&routed, &openrouter, "vendor/main");
+    let price = price_of(&routed, &openrouter, "vendor/main");
     assert_eq!(price, Some(ONE_IN_TWO_OUT));
-    assert_eq!(list.as_deref(), Some("openrouter catalog 1970-01-01"));
+}
+
+#[test]
+fn model_list_says_the_price_of_the_target_a_call_is_held_at_where_credits_are_kept() {
+    // The settings' server, which nothing prices, before the server's own account at OpenAI.
+    let mut luna = makers(&["GLAVE_OPENAI_KEY"]);
+    luna.configured = lineup_endpoint("https://models.example.com/v1", "other", "gpt-6-luna");
+    let built = luna.build(&[], &luna_at_openai()).unwrap();
+    let main = built
+        .gateway
+        .as_ref()
+        .unwrap()
+        .routes()
+        .targets(Purpose::Main);
+    let tried: Vec<&str> = main.iter().map(|target| target.name.as_str()).collect();
+    assert_eq!(tried, ["other/gpt-6-luna", "openai/gpt-6-luna"]);
+    assert_eq!(
+        price_of(&luna, &luna_at_openai(), "gpt-6-luna"),
+        None,
+        "a call goes to the first, which has none"
+    );
+    luna.credits = true;
+    assert_eq!(
+        price_of(&luna, &luna_at_openai(), "gpt-6-luna"),
+        Some(LUNA),
+        "a call passes over the first, which can't be held, for OpenAI"
+    );
+}
+
+#[test]
+fn model_list_says_no_price_for_a_model_on_this_computer_that_nothing_prices() {
+    let mut laptop = choosing("gemma4:12b");
+    laptop.configured.as_mut().unwrap().local = true;
+    let catalogs = makers_catalogs();
+    let built = laptop.build(&[], &catalogs).unwrap();
+    let main = &built
+        .gateway
+        .as_ref()
+        .unwrap()
+        .routes()
+        .targets(Purpose::Main)[0];
+    assert!(main.price.is_some(), "its receipts say $0.00");
+    assert_eq!(price_of(&laptop, &catalogs, "gemma4:12b"), None);
+    laptop.credits = true;
+    assert_eq!(price_of(&laptop, &catalogs, "gemma4:12b"), None);
 }
 
 #[test]

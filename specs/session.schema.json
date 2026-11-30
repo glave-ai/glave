@@ -2497,14 +2497,7 @@
               "type": "null"
             }
           ],
-          "description": "What its tokens cost at the first of its providers: what a call there is charged at."
-        },
-        "price_list": {
-          "description": "The price list `price` is from, in the words receipts record: `the server's settings`,\nglave's own (`glave 2026-11-24`), its service's catalog (`openrouter catalog\n2026-11-22`), or `this computer`, for a model that runs here at no cost. Present with\n`price`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "What its tokens are priced at where a call goes: at the first of its providers, or\nwhere credits are kept the first that has a price, by the payer's settings, else glave's\nprice list, else that service's catalog. Where a service reports what a call cost\n(OpenRouter), receipts and credits take that cost, and this price sets only what is held\nbefore the call. None for a model on this computer that nothing prices."
         },
         "providers": {
           "description": "The services that run it, in a person's words (`OpenRouter`, `Anthropic`, a server's\naddress), in the order glave tries them: the first, then each after it only when the\none before fails.",

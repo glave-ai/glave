@@ -30,7 +30,7 @@ c17d7fe4cb135254 15 crates/provider-anthropic/tests/client.rs crates/provider-op
 ee8c2a91fc842113 19 crates/provider-anthropic/tests/client.rs crates/provider-openai/tests/client.rs
 cc0e2ab47194c099 8 crates/computer/src/local/sandbox/linux/tests.rs crates/computer/src/local/sandbox/tests.rs
 ce0906a0f5b574b1 8 crates/computer/tests/remote.rs crates/harness/tests/faults.rs
-2b02739cf088027c 9 crates/event/src/payload/catalog.rs crates/session/src/protocol/models.rs
+9a2b38532d6ea398 11 crates/event/src/payload/catalog.rs crates/session/src/protocol/models.rs
 e66140a31a471c6c 7 crates/ports/src/view.rs crates/session/src/protocol/reply.rs
 e666c1db0c11e33b 7 crates/session/tests/listing.rs crates/session/tests/standing.rs
 eeb1d8f93c66e218 10 crates/session/src/rpc.rs crates/session/src/rpc.rs

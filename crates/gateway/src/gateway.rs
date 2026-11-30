@@ -265,11 +265,7 @@ impl Gateway {
         let (Some(credits), Some(payer)) = (self.credits.as_deref(), request.payer) else {
             return Ok(None);
         };
-        let Some(price) = target
-            .price
-            .as_ref()
-            .filter(|p| p.currency == Currency::USD)
-        else {
+        let Some(price) = target.held_price() else {
             let model = target.model.clone();
             return Err(ProviderError::Unpaid(Unpaid::Unpriced { model }));
         };
@@ -326,12 +322,9 @@ impl ModelProvider for Gateway {
         if purpose == Purpose::WebSearch {
             return self.search.is_some();
         }
-        let priced = |target: &Target| {
-            (target.price.as_ref()).is_some_and(|price| price.currency == Currency::USD)
-        };
         let able = |target: &&Target| purpose != Purpose::ImageEdit || media::takes_images(target);
         let route: Vec<&Target> = self.routes.targets(purpose).iter().filter(able).collect();
-        let paid = self.credits.is_none() || route.iter().any(|target| priced(target));
+        let paid = self.credits.is_none() || route.iter().any(|t| t.held_price().is_some());
         self.routes.serves(purpose) && (!purpose.is_media() || (!route.is_empty() && paid))
     }
 }

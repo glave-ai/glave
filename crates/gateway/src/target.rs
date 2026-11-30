@@ -4,7 +4,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use glave_event::Reasoning;
+use glave_event::{Currency, Reasoning};
 use glave_ports::{
     BoxFuture, Completion, Delta, Made, MediaAsk, ModelProvider, ModelRequest, ProviderError,
     Purpose, SearchAsk, SearchResults,
@@ -168,6 +168,13 @@ impl Target {
     pub fn with_price(mut self, price: Price) -> Self {
         self.price = Some(price);
         self
+    }
+
+    /// The price a call to it is held and charged at where credits are kept: its price, in
+    /// the dollars credits are kept in. None, so such a call passes it over for the next
+    /// target, or is refused.
+    pub fn held_price(&self) -> Option<&Price> {
+        (self.price.as_ref()).filter(|price| price.currency == Currency::USD)
     }
 
     /// The target, reasoning as its own service says, in its catalog or, where it lists
